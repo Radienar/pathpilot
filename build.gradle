@@ -2,7 +2,7 @@ plugins {
     id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
 }
 
-version = '0.4.1-mc1.21.11'
+version = '0.5.0-mc1.21.11'
 group = 'dev.pathpilot'
 
 loom {

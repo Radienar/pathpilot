@@ -27,16 +27,20 @@ final class WorldGrid implements Grid {
         return p.y() >= level.getMinY() && p.y() <= level.getMaxY() && level.getChunkSource().hasChunk(p.x() >> 4, p.z() >> 4);
     }
 
+    private static boolean harmful(Block b) {
+        return b == Blocks.LAVA || b == Blocks.FIRE || b == Blocks.SOUL_FIRE || b == Blocks.CACTUS
+                || b == Blocks.MAGMA_BLOCK || b == Blocks.SWEET_BERRY_BUSH || b == Blocks.POWDER_SNOW
+                || b == Blocks.CAMPFIRE || b == Blocks.SOUL_CAMPFIRE;
+    }
+
+    boolean hazard(Pos p) { return loaded(p) && harmful(state(p).getBlock()); }
+
     @Override
     public Cell cell(Pos p) {
         if (!loaded(p)) return Cell.BLOCKED;
         BlockState s = state(p);
         Block b = s.getBlock();
-        if (b == Blocks.LAVA || b == Blocks.FIRE || b == Blocks.SOUL_FIRE || b == Blocks.CACTUS
-                || b == Blocks.MAGMA_BLOCK || b == Blocks.SWEET_BERRY_BUSH || b == Blocks.POWDER_SNOW
-                || b == Blocks.CAMPFIRE || b == Blocks.SOUL_CAMPFIRE || b == Blocks.COBWEB) {
-            return Cell.BLOCKED;
-        }
+        if (harmful(b) || b == Blocks.COBWEB) return Cell.BLOCKED;
         VoxelShape shape = s.getCollisionShape(level, toBlock(p));
         if (shape.isEmpty()) return s.getFluidState().isEmpty() ? Cell.OPEN : Cell.WATER;
         double height = shape.max(Direction.Axis.Y);

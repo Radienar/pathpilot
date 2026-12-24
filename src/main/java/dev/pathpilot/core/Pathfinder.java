@@ -89,6 +89,13 @@ public final class Pathfinder {
             double rise = clear(p.add(0, 2, 0)) + clear(up) + clear(up.up());
             if (rise < NO && grid.cell(side) == Cell.SOLID) out.accept(up, 2 + rise);
 
+            // Dig a stair step downward, safer than sinking a shaft.
+            Pos step = side.down();
+            if (canDig && grid.cell(step) == Cell.SOLID && supported(step)) {
+                double stair = clear(side) + clear(side.up()) + clear(step);
+                if (stair < NO) out.accept(step, 1.5 + stair);
+            }
+
             // Walk off a ledge. Only through open space, never digging.
             if (passable(side) && passable(side.up()) && !supported(side)) {
                 Pos below = side.down();
@@ -147,6 +154,28 @@ public final class Pathfinder {
         if (grid.cell(to) != Cell.WATER) return 1;
         if (grid.cell(to.up()) != Cell.WATER) return 3;
         return noDiving ? NO : 6;
+    }
+
+    /**
+     * True if a player at (x, z) can walk in a straight line to the middle of the target cell on the
+     * same level, with room for their width and ground all the way. Used to cut zigzags.
+     */
+    public static boolean straightWalk(Grid grid, double x, double z, Pos to) {
+        double dx = to.x() + 0.5 - x, dz = to.z() + 0.5 - z, length = Math.hypot(dx, dz);
+        if (length < 0.01) return true;
+        double sx = -dz / length * 0.35, sz = dx / length * 0.35;
+        for (int i = 0, steps = (int) Math.ceil(length / 0.2); i <= steps; i++) {
+            double t = (double) i / steps;
+            for (int side = -1; side <= 1; side++) {
+                Pos p = new Pos((int) Math.floor(x + dx * t + sx * side), to.y(),
+                        (int) Math.floor(z + dz * t + sz * side));
+                if (grid.cell(p) != Cell.OPEN || grid.cell(p.up()) != Cell.OPEN
+                        || grid.cell(p.down()) != Cell.SOLID) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private boolean passable(Pos p) {

@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.resources.Identifier;
 
@@ -19,6 +20,9 @@ public final class PathPilotClient implements ClientModInitializer {
 
         Navigator[] nav = new Navigator[1];
         Object[] world = new Object[1];
+        HudRenderCallback.EVENT.register((graphics, delta) -> {
+            if (nav[0] != null) nav[0].camera.frame();
+        });
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (nav[0] == null) nav[0] = new Navigator();
             if (world[0] != mc.level) {

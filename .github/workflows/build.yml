@@ -18,4 +18,4 @@ jobs:
       - name: Publish the jar as a direct download
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "build-${{ github.run_number }}" build/libs/pathpilot-0.4.1-mc1.21.11.jar --title "PathPilot for Minecraft 1.21.11 (build ${{ github.run_number }})" --notes "Put this jar and Fabric API in your mods folder."
+        run: gh release create "build-${{ github.run_number }}" build/libs/pathpilot-0.5.0-mc1.21.11.jar --title "PathPilot for Minecraft 1.21.11 (build ${{ github.run_number }})" --notes "Put this jar and Fabric API in your mods folder."

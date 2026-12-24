@@ -120,6 +120,19 @@ public class PathfinderTest {
         check("ore under water counts as submerged", Goal.submerged(g, new Pos(5, -1, 5)));
         check("dry ore does not", !Goal.submerged(g, new Pos(8, -1, 8)));
 
+        r = run(new Flat(), start, Goal.flee(List.of(new Pos(1, 0, 0)), 10), false);
+        check("flees from a threat", r.complete()
+                && r.path().get(r.path().size() - 1).distance(new Pos(1, 0, 0)) >= 10);
+        check("open ground allows a straight walk",
+                Pathfinder.straightWalk(new Flat(), 0.5, 0.5, new Pos(6, 0, 3)));
+        g = new Flat();
+        g.set(3, 0, 1, Grid.Cell.SOLID);
+        check("an obstacle blocks the straight walk",
+                !Pathfinder.straightWalk(g, 0.5, 0.5, new Pos(6, 0, 3)));
+        check("counts rock in the way",
+                Goal.solidBetween(new Flat(), new Pos(0, -1, 0), new Pos(20, -1, 0), 13) == 13
+                        && Goal.solidBetween(new Flat(), start, new Pos(20, 0, 0), 13) == 0);
+
         System.exit(failures == 0 ? 0 : 1);
     }
 }

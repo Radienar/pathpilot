@@ -19,13 +19,18 @@ Install Fabric Loader for 1.21.11, then put the PathPilot jar and Fabric API in 
 - Follow the nearest player, or set and return to a home point (kept until you leave the world).
 - Digging is OFF by default. Turn it on to let it tunnel (needed to reach buried ore).
 
-It stops if you take damage. Keep the game window focused, or digging won't register.
+ Keep the game window focused, or digging won't register.
 
 ## Water, food, building
 - Ores that would have to be mined underwater are skipped, and mining routes don't dive.
 - Auto eat uses food from your inventory when hunger is low. It never eats harmful food or golden apples.
 - Building bridges and pillars with dirt, cobblestone, stone-type blocks or planks. It never bridges over lava.
 - Targeted ores get a red box; the rest of the vein gets yellow boxes.
+
+## Danger and movement
+If hurt, it escapes fire, lava and water, fights with a sword or axe if you have one and more than 4 hearts,
+and otherwise runs. Then it resumes. It can still die, so watch it.
+It prefers ores with little rock in the way, and looks for caves before travelling on.
 
 ## Range
 The game only sends your client the chunks within render distance (32 at most). PathPilot searches all of those,

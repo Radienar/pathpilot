@@ -11,6 +11,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.client.player.LocalPlayer;
@@ -26,6 +27,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -45,6 +47,12 @@ final class Navigator {
     boolean autoEat = true;
     private boolean eating;
     private int nextPlace, buildTicks;
+    final Camera camera = new Camera();
+    private final Survival survival = new Survival(this);
+    private boolean defending;
+    private Pos cave;
+    private final List<Pos> visitedCaves = new ArrayList<>();
+    private int caveFails;
     Pos home;
 
     private Task task = Task.IDLE;
@@ -63,7 +71,6 @@ final class Navigator {
     private List<Pos> path = List.of();
     private int index, ticks, stuckTicks, miningTicks, replans, collectTicks;
     private double bestDistance, bestGoalEstimate;
-    private float lastHealth;
     private boolean holdingKeys;
 
     String status() {
@@ -130,7 +137,11 @@ final class Navigator {
         path = List.of();
         index = ticks = stuckTicks = miningTicks = replans = collectTicks = 0;
         bestGoalEstimate = Double.MAX_VALUE;
-        if (mc.player != null) lastHealth = mc.player.getHealth();
+        survival.reset();
+        defending = false;
+        cave = null;
+        visitedCaves.clear();
+        caveFails = 0;
     }
 
     private void say(String text) {
@@ -148,15 +159,13 @@ final class Navigator {
             release();
             return;
         }
-        if (player.getHealth() < lastHealth) {
-            stop("Stopped: you took damage.");
+        if (player.getHealth() <= 0) {
+            stop("Stopped: you died.");
             return;
         }
-        lastHealth = player.getHealth();
         ticks++;
         release();
         drawOres();
-        if (autoEat && eat(player)) return;
 
         WorldGrid grid = new WorldGrid(mc.level);
         Pos feet = new Pos((int) Math.floor(player.getX()), (int) Math.floor(player.getY() + 0.5),
@@ -169,6 +178,18 @@ final class Navigator {
         if (player.onGround() && !player.isInWater() && grid.cell(feet.down()) != Cell.SOLID) {
             feet = supportedCell(grid, player, feet);
         }
+
+        if (survival.tick(grid, feet)) {
+            if (!defending) say("In danger: dealing with it, then carrying on.");
+            defending = true;
+            return;
+        }
+        if (defending) {
+            defending = false;
+            path = List.of();
+            miningTicks = buildTicks = 0;
+        }
+        if (autoEat && eat(player)) return;
 
         if (task == Task.MINE && mineTick(grid, feet)) return;
 
@@ -239,6 +260,12 @@ final class Navigator {
                 collect = null;
                 if (mineTarget != null) {
                     skip();
+                } else if (cave != null) {
+                    visitedCaves.add(cave);
+                    cave = null;
+                    caveFails++;
+                    goal = null;
+                    path = List.of();
                 } else if (waypoint != null) {
                     waypoint = null;
                     goal = null;
@@ -305,17 +332,28 @@ final class Navigator {
         if (distance < bestDistance - 0.05) {
             bestDistance = distance;
             stuckTicks = 0;
-        } else if (++stuckTicks > 60 || distance > 6) {
+        } else if (++stuckTicks > 60 || distance > 8) {
             path = List.of();
             return;
+        }
+
+        // Cut corners: skip waypoints that can be reached in a straight line.
+        while (index + 1 < path.size() && index < path.size() && feet.y() == to.y()
+                && path.get(index + 1).y() == to.y() && player.onGround()
+                && Pathfinder.straightWalk(grid, player.getX(), player.getZ(), path.get(index + 1))) {
+            to = path.get(++index);
+            dx = to.x() + 0.5 - player.getX();
+            dz = to.z() + 0.5 - player.getZ();
+            flat = Math.sqrt(dx * dx + dz * dz);
+            bestDistance = Double.MAX_VALUE;
         }
 
         Options keys = mc.options;
         holdingKeys = true;
         if (flat > 0.15) {
-            player.setYRot((float) (Math.toDegrees(Math.atan2(dz, dx)) - 90));
-            player.setXRot(10);
-            keys.keyUp.setDown(true);
+            camera.look(yawTo(dx, dz), 10 + (float) Math.max(-20, Math.min(30, (feet.y() - to.y()) * 20)));
+            // Turn first on sharp corners, so we don't drift off ledges.
+            if (camera.facing(flat < 1.5 ? 30 : 55)) keys.keyUp.setDown(true);
         }
         boolean stepUp = to.y() > feet.y() && player.onGround() && flat < 1.4;
         boolean swim = player.isInWater()
@@ -448,6 +486,26 @@ final class Navigator {
 
     /** Nothing in the loaded area: walk a widening square spiral and keep looking. */
     private boolean explore(Pos feet) {
+        if (cave != null && goal != null && goal.reached(feet)) {
+            visitedCaves.add(cave);
+            cave = null;
+            goal = null;
+            caveFails = 0;
+        }
+        boolean ore = family(mineBlock).endsWith("_ore") || family(mineBlock).endsWith("ancient_debris");
+        if (ore && cave == null && waypoint == null && caveFails < 6 && ticks % 40 == 0) {
+            cave = findCave(new WorldGrid(mc.level), feet);
+            if (cave != null) goal = null;
+        }
+        if (cave != null) {
+            if (goal == null) {
+                goal = Goal.near(cave, 3);
+                path = List.of();
+                replans = 0;
+                bestGoalEstimate = Double.MAX_VALUE;
+            }
+            return false;
+        }
         if (range == 0) {
             stop("No more reachable blocks of that type in the loaded area.");
             return true;
@@ -476,10 +534,35 @@ final class Navigator {
         return false;
     }
 
+    /** An unvisited underground space within 8 chunks, favouring ones with little rock in the way. */
+    private Pos findCave(WorldGrid grid, Pos feet) {
+        Pos best = null;
+        double bestScore = Double.MAX_VALUE;
+        for (int x = feet.x() - 128; x <= feet.x() + 128; x += 4) {
+            for (int z = feet.z() - 128; z <= feet.z() + 128; z += 4) {
+                if (!mc.level.getChunkSource().hasChunk(x >> 4, z >> 4)) continue;
+                int top = mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) - 8;
+                for (int y = mc.level.getMinY() + 6; y < top; y += 2) {
+                    Pos p = new Pos(x, y, z);
+                    if (grid.cell(p) != Cell.OPEN || grid.cell(p.up()) != Cell.OPEN
+                            || grid.cell(p.down()) != Cell.SOLID) continue;
+                    double d = p.distance(feet);
+                    if (d >= bestScore || visitedCaves.stream().anyMatch(v -> v.distance(p) < 24)) continue;
+                    double score = d + 3 * Goal.solidBetween(grid, feet.up(), p, 30);
+                    if (score < bestScore) {
+                        best = p;
+                        bestScore = score;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
     /** Nearest match in every loaded chunk. Without digging, only blocks with an open side count. */
     private Pos findTarget(WorldGrid grid, Pos feet) {
         Pos best = null;
-        double bestDist = Double.MAX_VALUE;
+        double bestScore = Double.MAX_VALUE;
         int view = mc.options.getEffectiveRenderDistance() + 1;
         for (int cx = (feet.x() >> 4) - view; cx <= (feet.x() >> 4) + view; cx++) {
             for (int cz = (feet.z() >> 4) - view; cz <= (feet.z() >> 4) + view; cz++) {
@@ -494,10 +577,15 @@ final class Navigator {
                         if (!matches(sections[i].getBlockState(x, y, z).getBlock())) continue;
                         Pos p = new Pos((cx << 4) + x, baseY + y, (cz << 4) + z);
                         double d = p.distance(feet);
-                        if (d < bestDist && !skipped.contains(p) && (allowDigging || exposed(grid, p))
+                        if (d < bestScore && !skipped.contains(p) && (allowDigging || exposed(grid, p))
                                 && grid.safeToMine(p) && !Goal.submerged(grid, p)) {
-                            best = p;
-                            bestDist = d;
+                            // Rock in the way counts heavily; too much of it rules the block out.
+                            int rock = Goal.solidBetween(grid, feet.up(), p, 13);
+                            double score = d + rock * 4;
+                            if (rock <= 12 && score < bestScore) {
+                                best = p;
+                                bestScore = score;
+                            }
                         }
                     }
                 }
@@ -535,7 +623,7 @@ final class Navigator {
     }
 
     /** Aim at a block and hold attack, only while the crosshair is really on that block. */
-    private void dig(WorldGrid grid, Pos p) {
+    void dig(WorldGrid grid, Pos p) {
         LocalPlayer player = mc.player;
         var state = grid.state(p);
         int slot = player.getInventory().getSelectedSlot();
@@ -549,11 +637,7 @@ final class Navigator {
         }
         player.getInventory().setSelectedSlot(slot);
 
-        Vec3 point = aimPoint(p), eye = player.getEyePosition();
-        double dx = point.x - eye.x, dy = point.y - eye.y, dz = point.z - eye.z;
-        player.setYRot((float) (Math.toDegrees(Math.atan2(dz, dx)) - 90));
-        player.setXRot((float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz))));
-        holdingKeys = true;
+        lookAt(aimPoint(p));
         if (mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
                 && hit.getBlockPos().equals(WorldGrid.toBlock(p))) {
             mc.options.keyAttack.setDown(true);
@@ -578,7 +662,8 @@ final class Navigator {
         eating = true;
         holdingKeys = true;
         // Look straight up so the use button can't open or plant anything in front.
-        player.setXRot(-90);
+        camera.look(player.getYRot(), -90);
+        if (player.getXRot() > -75) return true; // wait until looking up before using
         if (player.isInWater()) mc.options.keyJump.setDown(true);
         mc.options.keyUse.setDown(true);
         return true;
@@ -605,13 +690,14 @@ final class Navigator {
         if (pillar) {
             double dx = from.x() + 0.5 - player.getX(), dz = from.z() + 0.5 - player.getZ();
             if (Math.hypot(dx, dz) > 0.2 && player.onGround()) {
-                player.setYRot(yawTo(dx, dz));
-                player.setXRot(60);
+                camera.look(yawTo(dx, dz), 60);
+                if (!camera.facing(20)) return;
                 mc.options.keyShift.setDown(true);
                 mc.options.keyUp.setDown(true);
                 return;
             }
-            player.setXRot(90);
+            camera.look(player.getYRot(), 90);
+            if (player.getXRot() < 80) return;
             mc.options.keyJump.setDown(true);
             if (player.getY() < from.y() + 1.05) return;
         } else {
@@ -623,8 +709,8 @@ final class Navigator {
                 double dx = from.x() + 0.5 + face.getStepX() * 0.75 - player.getX();
                 double dz = from.z() + 0.5 + face.getStepZ() * 0.75 - player.getZ();
                 // Face away from the direction of travel and walk backwards, looking down.
-                player.setYRot(yawTo(-dx, -dz));
-                player.setXRot(78);
+                camera.look(yawTo(-dx, -dz), 78);
+                if (!camera.facing(10)) return;
                 mc.options.keyDown.setDown(true);
                 return;
             }
@@ -642,15 +728,15 @@ final class Navigator {
         nextPlace = ticks + 4;
     }
 
-    private static float yawTo(double dx, double dz) {
+    static float yawTo(double dx, double dz) {
         return (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90);
     }
 
-    private void lookAt(Vec3 point) {
+    void lookAt(Vec3 point) {
         Vec3 eye = mc.player.getEyePosition();
         double dx = point.x - eye.x, dy = point.y - eye.y, dz = point.z - eye.z;
-        mc.player.setYRot(yawTo(dx, dz));
-        mc.player.setXRot((float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz))));
+        camera.look(yawTo(dx, dz), (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz))));
+        holdingKeys = true;
     }
 
     /** Red box on the current target, yellow on the rest of the vein; visible through walls. */
@@ -669,8 +755,15 @@ final class Navigator {
     }
 
     /** Only releases keys this mod pressed, so manual play is never affected. */
+    void press(KeyMapping key) {
+        holdingKeys = true;
+        key.setDown(true);
+    }
+
     private void release() {
+        camera.rest();
         if (!holdingKeys) return;
+        mc.options.keySprint.setDown(false);
         mc.options.keyUp.setDown(false);
         mc.options.keyDown.setDown(false);
         mc.options.keyJump.setDown(false);

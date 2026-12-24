@@ -48,6 +48,33 @@ public interface Goal {
         return wet;
     }
 
+    /** Get at least this far from every threat. */
+    static Goal flee(Collection<Pos> threats, double distance) {
+        List<Pos> copy = List.copyOf(threats);
+        return new Goal() {
+            private double nearest(Pos p) {
+                double best = distance;
+                for (Pos t : copy) best = Math.min(best, p.distance(t));
+                return best;
+            }
+            public boolean reached(Pos p) { return nearest(p) >= distance; }
+            public double estimate(Pos p) { return (distance - nearest(p)) * 1.5; }
+        };
+    }
+
+    /** How many solid blocks lie on the straight line between two positions, counting up to limit. */
+    static int solidBetween(Grid grid, Pos from, Pos to, int limit) {
+        int steps = (int) Math.ceil(from.distance(to)), solid = 0;
+        for (int i = 1; i < steps && solid < limit; i++) {
+            double t = (double) i / steps;
+            Pos p = new Pos((int) Math.round(from.x() + (to.x() - from.x()) * t),
+                    (int) Math.round(from.y() + (to.y() - from.y()) * t),
+                    (int) Math.round(from.z() + (to.z() - from.z()) * t));
+            if (grid.cell(p) == Grid.Cell.SOLID) solid++;
+        }
+        return solid;
+    }
+
     static Goal mine(Collection<Pos> targets) {
         return mine(targets, p -> true);
     }
