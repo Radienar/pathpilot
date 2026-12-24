@@ -166,6 +166,10 @@ final class Navigator {
             feet = feet.down();
         }
 
+        if (player.onGround() && !player.isInWater() && grid.cell(feet.down()) != Cell.SOLID) {
+            feet = supportedCell(grid, player, feet);
+        }
+
         if (task == Task.MINE && mineTick(grid, feet)) return;
 
         if (task == Task.FOLLOW) {
@@ -194,6 +198,16 @@ final class Navigator {
         }
         walk(grid, feet);
         if (showPath && ticks % 10 == 0) drawPath();
+    }
+
+    private Pos supportedCell(WorldGrid grid, LocalPlayer player, Pos feet) {
+        for (double x : new double[] {-0.3, 0.3, 0}) {
+            for (double z : new double[] {-0.3, 0.3, 0}) {
+                Pos p = new Pos((int) Math.floor(player.getX() + x), feet.y(), (int) Math.floor(player.getZ() + z));
+                if (grid.cell(p.down()) == Cell.SOLID) return p;
+            }
+        }
+        return feet;
     }
 
     private void aim(WorldGrid grid, Pos feet) {
@@ -570,7 +584,10 @@ final class Navigator {
         return true;
     }
 
-    /** Lay the block the next step stands on: a bridge piece, or a pillar under our own feet. */
+    /**
+     * Lay the block the next step stands on, looking at the face it is placed against.
+     * Bridging backs up to the edge while sneaking; pillaring looks down and jumps.
+     */
     private void build(WorldGrid grid, Pos from, Pos to) {
         LocalPlayer player = mc.player;
         if (!allowBuilding || !Supplies.hold(mc, Supplies::building) || ++buildTicks > 100) {
@@ -578,34 +595,62 @@ final class Navigator {
             buildTicks = 0;
             return;
         }
-        Pos target = to.down();
-        if (to.y() > from.y()) {
-            // Centre on the block first, then jump and place underneath.
+        holdingKeys = true;
+        boolean pillar = to.y() > from.y();
+        BlockPos support = WorldGrid.toBlock(from.down());
+        Direction face = pillar ? Direction.UP
+                : to.x() > from.x() ? Direction.EAST : to.x() < from.x() ? Direction.WEST
+                : to.z() > from.z() ? Direction.SOUTH : Direction.NORTH;
+
+        if (pillar) {
             double dx = from.x() + 0.5 - player.getX(), dz = from.z() + 0.5 - player.getZ();
             if (Math.hypot(dx, dz) > 0.2 && player.onGround()) {
-                player.setYRot((float) (Math.toDegrees(Math.atan2(dz, dx)) - 90));
-                holdingKeys = true;
+                player.setYRot(yawTo(dx, dz));
+                player.setXRot(60);
                 mc.options.keyShift.setDown(true);
                 mc.options.keyUp.setDown(true);
                 return;
             }
-            holdingKeys = true;
+            player.setXRot(90);
             mc.options.keyJump.setDown(true);
-            if (player.getY() < target.y() + 1.05) return;
+            if (player.getY() < from.y() + 1.05) return;
+        } else {
+            // How far the player is past the middle of the support block, toward the gap.
+            double past = (player.getX() - (from.x() + 0.5)) * face.getStepX()
+                    + (player.getZ() - (from.z() + 0.5)) * face.getStepZ();
+            mc.options.keyShift.setDown(true); // sneaking stops us walking off the edge
+            if (past < 0.62) {
+                double dx = from.x() + 0.5 + face.getStepX() * 0.75 - player.getX();
+                double dz = from.z() + 0.5 + face.getStepZ() * 0.75 - player.getZ();
+                // Face away from the direction of travel and walk backwards, looking down.
+                player.setYRot(yawTo(-dx, -dz));
+                player.setXRot(78);
+                mc.options.keyDown.setDown(true);
+                return;
+            }
+            lookAt(Vec3.atCenterOf(support).add(face.getStepX() * 0.5, 0, face.getStepZ() * 0.5));
         }
-        if (ticks < nextPlace) return;
-        for (Direction side : Direction.values()) {
-            BlockPos against = WorldGrid.toBlock(target).relative(side);
-            if (grid.cell(new Pos(against.getX(), against.getY(), against.getZ())) != Cell.SOLID) continue;
-            Direction face = side.getOpposite();
-            Vec3 point = Vec3.atCenterOf(against).add(face.getStepX() * 0.5, face.getStepY() * 0.5,
-                    face.getStepZ() * 0.5);
-            mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, new BlockHitResult(point, face, against, false));
-            player.swing(InteractionHand.MAIN_HAND);
-            nextPlace = ticks + 4;
+
+        // Only place once the crosshair is really on the right face.
+        if (ticks < nextPlace || !(mc.hitResult instanceof BlockHitResult hit)
+                || hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(support)
+                || hit.getDirection() != face) {
             return;
         }
-        path = List.of();
+        mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
+        player.swing(InteractionHand.MAIN_HAND);
+        nextPlace = ticks + 4;
+    }
+
+    private static float yawTo(double dx, double dz) {
+        return (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90);
+    }
+
+    private void lookAt(Vec3 point) {
+        Vec3 eye = mc.player.getEyePosition();
+        double dx = point.x - eye.x, dy = point.y - eye.y, dz = point.z - eye.z;
+        mc.player.setYRot(yawTo(dx, dz));
+        mc.player.setXRot((float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz))));
     }
 
     /** Red box on the current target, yellow on the rest of the vein; visible through walls. */
@@ -627,6 +672,7 @@ final class Navigator {
     private void release() {
         if (!holdingKeys) return;
         mc.options.keyUp.setDown(false);
+        mc.options.keyDown.setDown(false);
         mc.options.keyJump.setDown(false);
         mc.options.keyShift.setDown(false);
         mc.options.keyAttack.setDown(false);
