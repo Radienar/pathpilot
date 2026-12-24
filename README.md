@@ -2,7 +2,7 @@
 
 A Baritone-style pathfinder and auto-miner for Minecraft Java 26.4.1 (Fabric), run entirely from a menu and two keys.
 
-**Status:** the pathfinding core is tested. The Minecraft-facing code has NOT been compiled or run yet.
+**Status:** builds successfully and the pathfinding core is tested. It has not yet been tried in game.
 
 ## Build
 Needs JDK 25 and Gradle 9.8.0: run `gradle build`, then take the jar from `build/libs/`.
