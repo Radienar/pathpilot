@@ -4,6 +4,7 @@ import dev.pathpilot.core.Grid;
 import dev.pathpilot.core.Pos;
 import java.util.HashSet;
 import java.util.Set;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -65,6 +66,12 @@ final class WorldGrid implements Grid {
         double height = shape.max(Direction.Axis.Y);
         if (height <= 0.2) return s.getFluidState().isEmpty() ? Cell.OPEN : Cell.WATER; // carpet, snow
         if (height > 1.0 || b instanceof DoorBlock) return Cell.BLOCKED;   // fences, walls, doors
+        // Too narrow to stand or jump on: dripstone, rods, chains, panes.
+        if (b == Blocks.POINTED_DRIPSTONE
+                || shape.max(Direction.Axis.X) - shape.min(Direction.Axis.X) < 0.7
+                || shape.max(Direction.Axis.Z) - shape.min(Direction.Axis.Z) < 0.7) {
+            return Cell.BLOCKED;
+        }
         return Cell.SOLID;
     }
 
@@ -97,6 +104,13 @@ final class WorldGrid implements Grid {
     @Override
     public double breakCost(Pos p) {
         if (!safeToBreak(p)) return Double.POSITIVE_INFINITY;
-        return 8 + state(p).getDestroySpeed(level, toBlock(p)) * 2;
+        BlockState s = state(p);
+        var player = Minecraft.getInstance().player;
+        float speed = 1;
+        for (int i = 0; player != null && i < 36; i++) {
+            speed = Math.max(speed, player.getInventory().getItem(i).getDestroySpeed(s));
+        }
+        // Better tools make tunnelling more attractive than a detour.
+        return 4 + Math.min(40, s.getDestroySpeed(level, toBlock(p)) * 8 / speed);
     }
 }

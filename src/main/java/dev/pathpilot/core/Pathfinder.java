@@ -6,7 +6,7 @@ import java.util.*;
 /** A* over standing positions: walk, diagonal, jump, drop, swim and (optionally) dig. */
 public final class Pathfinder {
     private static final int[][] SIDES = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-    private static final int MAX_DROP = 3;
+    private static final int MAX_DROP = 3, MAX_WATER_DROP = 20;
     private static final double NO = Double.POSITIVE_INFINITY;
 
     /** complete is false when the path only gets closer to the goal. */
@@ -33,6 +33,14 @@ public final class Pathfinder {
         this.noDiving = noDiving;
     }
 
+    private Set<Pos> previous = Set.of();
+
+    /** Make positions on the last route slightly cheaper, so replanning doesn't flip between routes. */
+    public Pathfinder prefer(Collection<Pos> route) {
+        previous = new HashSet<>(route);
+        return this;
+    }
+
     public Result find(Pos start, Goal goal, int maxNodes, long maxMillis) {
         PriorityQueue<Node> open = new PriorityQueue<>(Comparator.comparingDouble(Node::score));
         Map<Pos, Double> best = new HashMap<>();
@@ -40,7 +48,7 @@ public final class Pathfinder {
         open.add(first);
         best.put(start, 0.0);
         Node closest = first;
-        double closestEstimate = goal.estimate(start);
+        double closestScore = goal.estimate(start);
         long deadline = System.nanoTime() + maxMillis * 1_000_000;
         int expanded = 0;
 
@@ -48,13 +56,14 @@ public final class Pathfinder {
             Node node = open.poll();
             if (node.cost > best.get(node.pos)) continue;
             if (goal.reached(node.pos)) return new Result(trace(node), true);
-            double estimate = goal.estimate(node.pos);
-            if (estimate < closestEstimate) {
+            // For partial routes, weigh the effort spent as well as the distance left.
+            double score = goal.estimate(node.pos) + node.cost * 0.15;
+            if (score < closestScore) {
                 closest = node;
-                closestEstimate = estimate;
+                closestScore = score;
             }
             neighbours(node.pos, (next, step) -> {
-                double cost = node.cost + step + caution(next) + turning(node, next);
+                double cost = node.cost + step * (previous.contains(next) ? 0.85 : 1) + caution(next) + turning(node, next);
                 if (cost < best.getOrDefault(next, NO)) {
                     best.put(next, cost);
                     open.add(new Node(next, node, cost, cost + goal.estimate(next), node.placed, false));
@@ -101,7 +110,7 @@ public final class Pathfinder {
         if (node.parent == null) return 0;
         boolean same = node.pos.x() - node.parent.pos.x() == next.x() - node.pos.x()
                 && node.pos.z() - node.parent.pos.z() == next.z() - node.pos.z();
-        return same ? 0 : 0.15;
+        return same ? 0 : 0.3;
     }
 
     private interface Sink { void accept(Pos next, double cost); }
@@ -130,8 +139,9 @@ public final class Pathfinder {
             // Walk off a ledge. Only through open space, never digging.
             if (passable(side) && passable(side.up()) && !supported(side)) {
                 Pos below = side.down();
-                for (int fall = 1; fall <= MAX_DROP && passable(below); fall++, below = below.down()) {
-                    if (supported(below)) {
+                for (int fall = 1; fall <= MAX_WATER_DROP && passable(below); fall++, below = below.down()) {
+                    // Water breaks a fall of any height; solid ground only a short one.
+                    if (grid.cell(below) == Cell.WATER || (fall <= MAX_DROP && supported(below))) {
                         out.accept(below, 1 + fall * 0.5);
                         break;
                     }
@@ -175,19 +185,20 @@ public final class Pathfinder {
     /** Moves that need a block placed: bridging sideways and pillaring up. */
     private void building(Node node, Sink out) {
         Pos p = node.pos;
+        if (grid.cell(p) == Cell.WATER) return;
         if (!node.onPlaced && grid.cell(p.down()) != Cell.SOLID) return;
         for (int[] s : SIDES) {
             Pos side = p.add(s[0], 0, s[1]);
             // Never over lava or unloaded chunks: those read as BLOCKED.
             if (grid.cell(side) == Cell.OPEN && passable(side.up()) && !supported(side)
                     && grid.cell(side.down()) != Cell.BLOCKED) {
-                out.accept(side, 4);
+                out.accept(side, 8);
             }
         }
         double headroom = clear(p.add(0, 2, 0));
         if (grid.cell(p) == Cell.OPEN && grid.cell(p.up()) == Cell.OPEN && headroom < NO
                 && (grid.cell(p.down()) != Cell.SOLID || grid.canJumpFrom(p.down()))) {
-            out.accept(p.up(), 4.5 + headroom);
+            out.accept(p.up(), 6 + headroom);
         }
     }
 
@@ -203,13 +214,17 @@ public final class Pathfinder {
      * same level, with room for their width and ground all the way. Used to cut zigzags.
      */
     public static boolean straightWalk(Grid grid, double x, double z, Pos to) {
-        double dx = to.x() + 0.5 - x, dz = to.z() + 0.5 - z, length = Math.hypot(dx, dz);
+        return straightWalk(grid, x, z, to.x() + 0.5, to.z() + 0.5, to.y());
+    }
+
+    public static boolean straightWalk(Grid grid, double x, double z, double toX, double toZ, int y) {
+        double dx = toX - x, dz = toZ - z, length = Math.hypot(dx, dz);
         if (length < 0.01) return true;
         double sx = -dz / length * 0.35, sz = dx / length * 0.35;
         for (int i = 0, steps = (int) Math.ceil(length / 0.2); i <= steps; i++) {
             double t = (double) i / steps;
             for (int side = -1; side <= 1; side++) {
-                Pos p = new Pos((int) Math.floor(x + dx * t + sx * side), to.y(),
+                Pos p = new Pos((int) Math.floor(x + dx * t + sx * side), y,
                         (int) Math.floor(z + dz * t + sz * side));
                 if (grid.cell(p) != Cell.OPEN || grid.cell(p.up()) != Cell.OPEN
                         || grid.cell(p.down()) != Cell.SOLID) {

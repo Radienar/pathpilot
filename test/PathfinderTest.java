@@ -170,6 +170,46 @@ public class PathfinderTest {
         r = run(g, start, Goal.block(end), false);
         check("walks round dropped junk", r.complete() && !r.path().contains(new Pos(3, 0, 0)));
 
+        g = new Flat();
+        for (int z = -40; z <= 40; z++) for (int x = 2; x <= 5; x++) {
+            g.set(x, -1, z, Grid.Cell.OPEN);
+        }
+        r = new Pathfinder(g, false, 64, false).find(start, Goal.block(new Pos(8, 0, 0)), 30000, 2000);
+        check("drops into a ditch instead of bridging it",
+                r.complete() && r.path().stream().anyMatch(p -> p.y() == -1));
+
+        g = new Flat();
+        g.set(3, 3, 0, Grid.Cell.SOLID);
+        r = run(g, start, Goal.mine(g, new Pos(3, 3, 0), p -> true), false);
+        check("mines a high ore from the ground", r.complete()
+                && r.path().get(r.path().size() - 1).y() == 0);
+        g.set(2, 2, 0, Grid.Cell.SOLID);
+        g.set(2, 3, 0, Grid.Cell.SOLID);
+        check("can't see through rock", !Goal.canSee(g, new Pos(0, 0, 0), new Pos(3, 3, 0)));
+
+        g = new Flat();
+        g.set(0, 0, 0, Grid.Cell.WATER);
+        g.set(0, 1, 0, Grid.Cell.WATER);
+        r = new Pathfinder(g, false, 16, false).find(start, Goal.block(new Pos(0, 1, 0)), 20000, 2000);
+        check("swims up without building", r.complete() && r.path().size() == 2);
+
+        check("separate veins are told apart", Veins.group(List.of(new Pos(0, 0, 0), new Pos(1, 1, 1),
+                new Pos(5, 0, 0), new Pos(6, 0, 0), new Pos(2, 2, 2))).size() == 2);
+
+        g = new Flat();
+        for (int y = 0; y < 8; y++) g.set(0, y, 0, Grid.Cell.SOLID);
+        for (int x = 1; x <= 3; x++) for (int z = -2; z <= 2; z++) g.set(x, 0, z, Grid.Cell.WATER);
+        r = run(g, new Pos(0, 8, 0), Goal.block(new Pos(6, 0, 0)), false);
+        check("drops a long way into water", r.complete());
+
+        boolean followed = true;
+        for (Pos middle : new Pos[] {new Pos(1, 0, 0), new Pos(1, 0, 1)}) {
+            r = new Pathfinder(new Flat(), false).prefer(List.of(middle, new Pos(2, 0, 1)))
+                    .find(start, Goal.block(new Pos(2, 0, 1)), 20000, 2000);
+            followed &= r.path().contains(middle);
+        }
+        check("sticks with the previous route when two are as good", followed);
+
         System.exit(failures == 0 ? 0 : 1);
     }
 }

@@ -79,6 +79,14 @@ final class Loot {
         }
     }
 
+    int freeSlots() {
+        int free = 0;
+        for (int i = 0; i < 36; i++) {
+            if (mc.player.getInventory().getItem(i).isEmpty()) free++;
+        }
+        return free;
+    }
+
     /** Inventory slot holding junk, or -1. */
     int junkSlot() {
         for (int i = 0; i < 36; i++) {

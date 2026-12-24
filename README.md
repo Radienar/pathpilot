@@ -39,6 +39,10 @@ It prefers ores with little rock in the way, and looks for caves before travelli
 - Drop junk throws away only: gravel, sand, flint, calcite, clay, mud, soul sand/soil, dripstone, smooth basalt,
   amethyst blocks, sculk, odd dirt types, moss, rotten flesh, poisonous potatoes, spider eyes and seeds.
 
+## Veins
+While mining, every matching block within 64 blocks is boxed, coloured by vein, with a line to each vein.
+The current target is red. Only targets within 64 blocks are chased; farther ones wait until exploring gets close.
+
 ## Range
 The game only sends your client the chunks within render distance (32 at most). PathPilot searches all of those,
 then walks a widening square spiral and keeps searching, out to the range set in the menu (default 500 chunks).

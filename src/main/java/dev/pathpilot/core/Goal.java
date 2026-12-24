@@ -87,6 +87,35 @@ public interface Goal {
         return false;
     }
 
+    /** True if a player standing at p can see block t and reach it, even from a few blocks off. */
+    static boolean canSee(Grid grid, Pos p, Pos t) {
+        double ex = p.x() + 0.5, ey = p.y() + 1.62, ez = p.z() + 0.5;
+        double dx = Math.max(t.x() + 0.15, Math.min(ex, t.x() + 0.85)) - ex;
+        double dy = t.y() + 0.5 - ey;
+        double dz = Math.max(t.z() + 0.15, Math.min(ez, t.z() + 0.85)) - ez;
+        double length = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (length > 4.0) return false;
+        for (double d = 0; d <= length; d += 0.05) {
+            double f = d / length;
+            Pos at = new Pos((int) Math.floor(ex + dx * f), (int) Math.floor(ey + dy * f),
+                    (int) Math.floor(ez + dz * f));
+            if (at.equals(t)) return true;
+            Grid.Cell c = grid.cell(at);
+            if (c == Grid.Cell.SOLID || c == Grid.Cell.BLOCKED) return false;
+        }
+        return true;
+    }
+
+    /** Like {@link #mine(Collection, java.util.function.Predicate)}, but also counts longer reaches. */
+    static Goal mine(Grid grid, Pos target, java.util.function.Predicate<Pos> spotOk) {
+        return new Goal() {
+            public boolean reached(Pos p) {
+                return spotOk.test(p) && (canReach(p, target) || canSee(grid, p, target));
+            }
+            public double estimate(Pos p) { return Math.max(0, p.distance(target) - 3); }
+        };
+    }
+
     static Goal mine(Collection<Pos> targets) {
         return mine(targets, p -> true);
     }

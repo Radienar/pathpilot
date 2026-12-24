@@ -26,7 +26,7 @@ final class Survival {
     private List<Pos> route = List.of();
     private int step;
     private Pos refuge, water;
-    private boolean soughtWater;
+    private boolean soughtWater, engaged;
 
     Survival(Navigator nav) { this.nav = nav; }
 
@@ -34,7 +34,7 @@ final class Survival {
         alarm = 0;
         route = List.of();
         refuge = water = null;
-        soughtWater = false;
+        soughtWater = engaged = false;
         if (mc.player != null) lastHealth = mc.player.getHealth();
     }
 
@@ -63,7 +63,8 @@ final class Survival {
         // Only damage that came from a creature counts as being attacked.
         var source = player.getLastDamageSource();
         LivingEntity threat = threat(alarm > 0 && source != null && source.getEntity() != null);
-        if (threat != null) return confront(grid, feet, threat);
+        engaged = threat != null;
+        if (engaged) return confront(grid, feet, threat);
         if (player.isOnFire()) return douse(grid, feet);
         soughtWater = false;
         water = null;
@@ -73,7 +74,7 @@ final class Survival {
 
     private LivingEntity threat(boolean attacked) {
         LivingEntity best = null;
-        double bestDistance = attacked ? 16 : 6;
+        double bestDistance = attacked ? 16 : engaged ? 10 : 6;
         var source = mc.player.getLastDamageSource();
         Entity attacker = attacked && source != null ? source.getEntity() : null;
         for (Entity e : mc.level.entitiesForRendering()) {

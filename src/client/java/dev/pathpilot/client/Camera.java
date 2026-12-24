@@ -38,9 +38,8 @@ final class Camera {
         LocalPlayer player = mc.player;
         if (!active || player == null || mc.screen != null) return;
         double blend = 1 - Math.exp(-ease * seconds), limit = MAX_SPEED * seconds;
-        double drift = now / 1e9;
-        double turn = Mth.wrapDegrees(yaw + (float) (Math.sin(drift * 1.7) * 0.6) - player.getYRot()) * blend;
-        double tilt = (pitch + Math.sin(drift * 2.3) * 0.4 - player.getXRot()) * blend;
+        double turn = Mth.wrapDegrees(yaw - player.getYRot()) * blend;
+        double tilt = (pitch - player.getXRot()) * blend;
         player.setYRot(player.getYRot() + (float) Math.max(-limit, Math.min(limit, turn)));
         player.setXRot(Mth.clamp(player.getXRot() + (float) Math.max(-limit, Math.min(limit, tilt)), -90, 90));
     }
