@@ -5,7 +5,7 @@ A Baritone-style pathfinder and auto-miner for Minecraft Java 1.21.11 (Fabric), 
 **Status:** builds successfully and the pathfinding core is tested. It has not yet been tried in game.
 
 ## Build
-Needs JDK 21 and Gradle 9.8.0: run `gradle build`, then take the jar from `build/libs/`.
+Needs JDK 25 and Gradle 9.8.0: run `gradle build`, then take the jar from `build/libs/`.
 No local tools: upload this folder's contents (including `.github`) to a new GitHub repository,
 wait for the Actions run to finish, then download the jar from the Releases page.
 
