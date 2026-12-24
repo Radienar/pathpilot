@@ -15,7 +15,7 @@ Install Fabric Loader for 1.21.11, then put the PathPilot jar and Fabric API in 
 ## Use
 - **B** opens the menu. **N** stops immediately. Both can be rebound in Controls.
 - Go to typed coordinates or the block you're looking at.
-- Mine: look at a block, press B, click Mine. It keeps finding more of that type within 32 blocks.
+- Mine: pick any block from the searchable list, or look at one and click Mine. It finishes each connected vein, digging to reach the rest of it even with digging off.
 - Follow the nearest player, or set and return to a home point (kept until you leave the world).
 - Digging is OFF by default. Turn it on to let it tunnel (needed to reach buried ore).
 

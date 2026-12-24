@@ -26,7 +26,7 @@ final class PilotScreen extends Screen {
     @Override
     protected void init() {
         int left = width / 2 - 102;
-        int y = Math.max(8, height / 2 - 100);
+        int y = Math.max(8, height / 2 - 112);
 
         label("PathPilot: " + nav.status(), left, y);
         y += 24;
@@ -54,6 +54,8 @@ final class PilotScreen extends Screen {
             nav.mine(block);
             close();
         }).active = block != null;
+        y += 24;
+        button("Choose a block to mine...", left, y, 204, () -> minecraft.setScreen(new BlockPickerScreen(nav, this)));
         y += 24;
         button("Follow nearest player", left, y, 204, () -> {
             nav.follow();

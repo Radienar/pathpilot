@@ -62,7 +62,7 @@ public final class Pathfinder {
 
             // Walk or swim straight ahead.
             double flat = clear(side) + clear(side.up());
-            if (flat < NO && supported(side)) out.accept(side, (swimming ? 2 : 1) + flat);
+            if (flat < NO && supported(side)) out.accept(side, travel(side) + flat);
 
             // Jump up one block.
             Pos up = side.up();
@@ -88,7 +88,7 @@ public final class Pathfinder {
                 if (passable(to) && passable(to.up()) && supported(to)
                         && passable(a) && passable(a.up()) && passable(b) && passable(b.up())
                         && supported(a) && supported(b)) {
-                    out.accept(to, 1.414);
+                    out.accept(to, 1.414 * travel(to));
                 }
             }
         }
@@ -102,6 +102,12 @@ public final class Pathfinder {
         // Dig straight down one block, only onto something safe.
         double dig = clear(below);
         if (grid.cell(below) == Cell.SOLID && dig < NO && supported(below)) out.accept(below, 1 + dig);
+    }
+
+    /** Water is slower than land, and being fully under it risks drowning. */
+    private double travel(Pos to) {
+        if (grid.cell(to) != Cell.WATER) return 1;
+        return grid.cell(to.up()) == Cell.WATER ? 6 : 3;
     }
 
     private boolean passable(Pos p) {

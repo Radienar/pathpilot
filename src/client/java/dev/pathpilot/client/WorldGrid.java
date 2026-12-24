@@ -5,6 +5,7 @@ import dev.pathpilot.core.Pos;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
@@ -39,7 +40,7 @@ final class WorldGrid implements Grid {
         VoxelShape shape = s.getCollisionShape(level, toBlock(p));
         if (shape.isEmpty()) return s.getFluidState().isEmpty() ? Cell.OPEN : Cell.WATER;
         double height = shape.max(Direction.Axis.Y);
-        if (height <= 0.2) return Cell.OPEN;                               // carpet, thin snow
+        if (height <= 0.2) return s.getFluidState().isEmpty() ? Cell.OPEN : Cell.WATER; // carpet, snow
         if (height > 1.0 || b instanceof DoorBlock) return Cell.BLOCKED;   // fences, walls, doors
         return Cell.SOLID;
     }
@@ -57,9 +58,22 @@ final class WorldGrid implements Grid {
         return true;
     }
 
+    /** Looser rule for a block being mined on purpose: water is acceptable, lava is not. */
+    boolean safeToMine(Pos p) {
+        if (!loaded(p)) return false;
+        BlockState s = state(p);
+        if (s.hasBlockEntity() || s.getDestroySpeed(level, toBlock(p)) < 0) return false;
+        if (state(p.up()).getBlock() instanceof FallingBlock) return false;
+        Pos[] around = {p.up(), p.down(), p.add(1, 0, 0), p.add(-1, 0, 0), p.add(0, 0, 1), p.add(0, 0, -1)};
+        for (Pos n : around) {
+            if (state(n).getFluidState().is(FluidTags.LAVA)) return false;
+        }
+        return true;
+    }
+
     @Override
     public double breakCost(Pos p) {
         if (!safeToBreak(p)) return Double.POSITIVE_INFINITY;
-        return 3 + state(p).getDestroySpeed(level, toBlock(p)) * 2;
+        return 8 + state(p).getDestroySpeed(level, toBlock(p)) * 2;
     }
 }

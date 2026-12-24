@@ -69,6 +69,17 @@ public class PathfinderTest {
         r = run(new Flat(), start, Goal.block(new Pos(2, -3, 0)), true);
         check("digs down to target", r.complete());
 
+        g = new Flat();
+        for (int x = 1; x <= 5; x++) for (int z = -1; z <= 1; z++) g.set(x, 0, z, Grid.Cell.WATER);
+        r = run(g, start, Goal.block(end), false);
+        check("prefers land over water", r.complete()
+                && r.path().stream().noneMatch(p -> p.x() >= 1 && p.x() <= 5 && Math.abs(p.z()) <= 1));
+
+        g = new Flat();
+        for (int z = -30; z <= 30; z++) for (int x = 2; x <= 4; x++) g.set(x, 0, z, Grid.Cell.WATER);
+        r = run(g, start, Goal.block(end), false);
+        check("swims when there is no other way", r.complete());
+
         System.exit(failures == 0 ? 0 : 1);
     }
 }

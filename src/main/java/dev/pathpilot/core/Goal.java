@@ -23,7 +23,7 @@ public interface Goal {
     /** True when the player, standing at p, has a clear face of the block t to mine. */
     static boolean canReach(Pos p, Pos t) {
         int dx = Math.abs(t.x() - p.x()), dz = Math.abs(t.z() - p.z()), dy = t.y() - p.y();
-        if (dx + dz == 1) return dy == 0 || dy == 1;
+        if (dx + dz == 1) return dy >= -1 && dy <= 2;
         return dx + dz == 0 && (dy == -1 || dy == 2);
     }
 
