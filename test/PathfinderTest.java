@@ -229,6 +229,25 @@ public class PathfinderTest {
         r = run(g, start, Goal.block(new Pos(0, 1, 0)), false);
         check("does not swim up into open air", !r.complete());
 
+        // Solid rock all round: a short search must still start a tunnel toward the goal.
+        Grid rock = new Grid() {
+            public Cell cell(Pos p) { return p.x() == 0 && p.z() == 0 && (p.y() == 0 || p.y() == 1) ? Cell.OPEN : Cell.SOLID; }
+            public double breakCost(Pos p) { return 14; }
+        };
+        r = new Pathfinder(rock, true).find(start, Goal.block(new Pos(30, 0, 0)), 400, 2000);
+        check("starts tunnelling when it can't finish in one search",
+                !r.complete() && r.path().size() > 1 && r.path().get(r.path().size() - 1).x() >= 4);
+
+        r = run(new Flat(), start, Goal.any(List.of(Goal.block(new Pos(20, 0, 0)), Goal.block(new Pos(-4, 0, 0)))), false);
+        check("composite goal takes the cheaper target",
+                r.complete() && r.path().get(r.path().size() - 1).equals(new Pos(-4, 0, 0)));
+
+        Flat noPlace = new Flat() {
+            public boolean canPlace(Pos p) { return false; }
+        };
+        r = new Pathfinder(noPlace, false, 16, false).find(start, Goal.block(new Pos(0, 4, 0)), 5000, 2000);
+        check("stops asking to place where placing failed", !r.complete());
+
         System.exit(failures == 0 ? 0 : 1);
     }
 }

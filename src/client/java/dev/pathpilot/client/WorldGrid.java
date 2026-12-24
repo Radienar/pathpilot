@@ -21,10 +21,15 @@ final class WorldGrid implements Grid {
     /** Blocks we placed; never broken again, which stops place-then-mine loops. */
     static final Set<Pos> PLACED = new HashSet<>();
     static final Set<Pos> JUNK = new HashSet<>();
+    /** Where placing a block timed out, so routes stop asking for it. */
+    static final Set<Pos> UNPLACEABLE = new HashSet<>();
 
     private final ClientLevel level;
 
     WorldGrid(ClientLevel level) { this.level = level; }
+
+    @Override
+    public boolean canPlace(Pos p) { return !UNPLACEABLE.contains(p); }
 
     @Override
     public boolean avoid(Pos p) { return JUNK.contains(p); }

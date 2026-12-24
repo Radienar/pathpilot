@@ -17,7 +17,7 @@ Install Fabric Loader for 1.21.11, then put the PathPilot jar and Fabric API in 
 - Go to typed coordinates or the block you're looking at.
 - Mine: pick any block from the searchable list, or look at one and click Mine. It finishes each connected vein, digging to reach the rest of it even with digging off.
 - Follow the nearest player, or set and return to a home point (kept until you leave the world).
-- Digging is OFF by default. Turn it on to let it tunnel (needed to reach buried ore).
+- Digging is ON by default so it can tunnel to buried ore. Turn it off to mine only exposed blocks.
 
  Keep the game window focused, or digging won't register.
 
@@ -47,7 +47,7 @@ The current target is red. Only targets within 64 blocks are chased; farther one
 The game only sends your client the chunks within render distance (32 at most). PathPilot searches all of those,
 then walks a widening square spiral and keeps searching, out to the range set in the menu (default 500 chunks).
 Covering that whole area takes many hours. Travel to typed coordinates works at any distance.
-With digging off, only ores with an exposed side are targeted.
+Digging is on by default. With it off, only ores with an exposed side are targeted, though buried ones are still marked.
 
 ## Not included (Baritone has these)
 building schematics, farming, elytra flight, parkour jumps, long-range cached maps,

@@ -33,6 +33,8 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** Runs one task at a time and turns paths into key presses. */
 final class Navigator {
@@ -44,13 +46,15 @@ final class Navigator {
     /** Anything farther than this is left until exploring brings us closer. */
     private static final int MAX_TARGET_DISTANCE = 64;
 
+    private static final Logger LOG = LoggerFactory.getLogger("pathpilot");
     private final Minecraft mc = Minecraft.getInstance();
-    boolean allowDigging = false;
+    boolean allowDigging = true;
     boolean showPath = true;
     boolean allowBuilding = true;
     boolean autoEat = true;
     private boolean eating;
     private int surfacing;
+    private int lastProgress, errors;
     private int nextPlace, buildTicks;
     final Camera camera = new Camera();
     private final Survival survival = new Survival(this);
@@ -172,6 +176,9 @@ final class Navigator {
         pickaxe = null;
         WorldGrid.PLACED.clear();
         WorldGrid.JUNK.clear();
+        WorldGrid.UNPLACEABLE.clear();
+        lastProgress = 0;
+        errors = 0;
     }
 
     private void say(String text) {
@@ -179,6 +186,22 @@ final class Navigator {
     }
 
     void tick() {
+        try {
+            run();
+        } catch (RuntimeException e) {
+            LOG.error("PathPilot tick failed", e);
+            release();
+            path = List.of();
+            goal = null;
+            mineTarget = null;
+            waypoint = null;
+            cave = null;
+            if (++errors == 1) say("Hit an error and recovered. Details are in the game log.");
+            if (errors > 100) stop("Stopped after repeated errors. Please send logs/latest.log.");
+        }
+    }
+
+    private void run() {
         if (task == Task.IDLE) return;
         LocalPlayer player = mc.player;
         if (player == null || mc.level == null) {
@@ -251,12 +274,17 @@ final class Navigator {
             stop("Arrived.");
             return;
         }
-        boolean nearlyDone = !routeComplete && path.size() - index <= 3 && ticks % 10 == 0 && player.onGround();
+        boolean nearlyDone = !routeComplete && path.size() - index <= 3 && ticks % 10 == 0 && player.onGround()
+                && index < path.size() && simpleStep(grid, path.get(index));
         if (path.isEmpty() || index >= path.size() || nearlyDone) {
             if (!plan(grid, feet)) return;
         }
         walk(grid, feet);
         if (showPath && ticks % 10 == 0) drawPath();
+    }
+
+    private static boolean simpleStep(WorldGrid grid, Pos to) {
+        return grid.cell(to) != Cell.SOLID && grid.cell(to.up()) != Cell.SOLID && grid.cell(to.down()) != Cell.OPEN;
     }
 
     /** Step the last bit of the way onto an item lying in our own cell. */
@@ -296,8 +324,9 @@ final class Navigator {
             say("Pickaxe gone: crafting a new one.");
             return true;
         }
-        stop("Stopped: pickaxe gone, and not enough materials to craft another.");
-        return true;
+        say("Pickaxe gone and not enough materials for another. Carrying on without it.");
+        pickaxe = null;
+        return false;
     }
 
     /** Throw debris out behind us, one stack at a time. True while doing so. */
@@ -349,12 +378,13 @@ final class Navigator {
         var result = new Pathfinder(grid, mayDig(), blocks, noDiving).prefer(previousRoute)
                 .find(feet, goal, 30000, 40);
         double estimate = goal.estimate(feet);
-        if (task != Task.FOLLOW) {
-            // Give up if repeated replanning is not getting any closer.
-            replans = estimate < bestGoalEstimate - 1 ? 0 : replans + 1;
-            bestGoalEstimate = Math.min(bestGoalEstimate, estimate);
+        // A new destination restarts the clock, as does getting closer.
+        if (bestGoalEstimate == Double.MAX_VALUE || estimate < bestGoalEstimate - 0.5) {
+            bestGoalEstimate = estimate;
+            lastProgress = ticks;
         }
-        if (result.path().size() < 2 || replans > (mineTarget != null ? 8 : 20)) {
+        boolean stalled = task != Task.FOLLOW && ticks - lastProgress > 400;
+        if (result.path().size() < 2 || stalled) {
             if (task == Task.MINE) {
                 if (mineTarget != null) {
                     skip();
@@ -368,9 +398,12 @@ final class Navigator {
                     waypoint = null;
                     goal = null;
                     path = List.of();
-                    if (++failedWaypoints > 12) stop("Stopped exploring: can't find a way any further.");
+                    if (++failedWaypoints > 12) {
+                        failedWaypoints = 0;
+                        say("Having trouble exploring from here; still trying.");
+                    }
                 }
-                replans = 0;
+                bestGoalEstimate = Double.MAX_VALUE;
             } else if (task == Task.GOTO) {
                 stop("Can't find a way there" + (allowDigging ? "." : ". Try turning digging on."));
             }
@@ -378,7 +411,7 @@ final class Navigator {
         }
         path = previousRoute = result.path();
         routeComplete = result.complete();
-        if (waypoint != null && mineTarget == null && replans == 0) failedWaypoints = 0;
+        if (waypoint != null && mineTarget == null) failedWaypoints = 0;
         index = 1;
         stuckTicks = 0;
         bestDistance = Double.MAX_VALUE;
@@ -399,7 +432,10 @@ final class Navigator {
                     path = List.of();
                     miningTicks = 0;
                 } else {
-                    dig(grid, p);
+                    Pos front = blocking(p);
+                    boolean clearFirst = front != null && !front.equals(p) && grid.safeToBreak(front);
+                    dig(grid, clearFirst ? front : p);
+                    lastProgress = ticks;
                 }
                 return;
             }
@@ -533,10 +569,7 @@ final class Navigator {
                 nextScan = ticks + 40;
                 mineTarget = nextTarget(grid, feet);
                 if (mineTarget != null) {
-                    Pos ore = mineTarget;
-                    // Never stand on top of a block that has a long drop or lava under it.
-                    goal = Goal.mine(grid, ore, p -> grid.cell(p.up()) != Cell.WATER
-                            && !(above(p, ore) && !Goal.safeBelow(grid, ore)));
+                    goal = veinGoal(grid);
                     pause = 4 + (int) (Math.random() * 6);
                     path = List.of();
                     miningTicks = 0;
@@ -559,6 +592,19 @@ final class Navigator {
         // Mining the floor out here would mean a fall: walk or build to another side instead.
         if (above(feet, mineTarget) && !Goal.safeBelow(grid, mineTarget)) return false;
         boolean steady = mc.player.onGround() || mc.player.isInWater();
+        if (steady && blocking(mineTarget) != null) {
+            // Another block of this vein may be in reach already; take it first.
+            Pos here = feet;
+            Pos handy = vein.stream()
+                    .filter(p -> blocking(p) == null && grid.safeToMine(p)
+                            && !(above(here, p) && !Goal.safeBelow(grid, p)))
+                    .min(Comparator.comparingDouble(p -> p.distance(here))).orElse(null);
+            if (handy != null) {
+                mineTarget = handy;
+                deferred.remove(handy);
+                miningTicks = 0;
+            }
+        }
         boolean visible = blocking(mineTarget) == null;
         if (steady && !visible && goal.reached(feet) && miningTicks < 40
                 && Math.hypot(feet.x() + 0.5 - mc.player.getX(), feet.z() + 0.5 - mc.player.getZ()) > 0.25) {
@@ -575,6 +621,7 @@ final class Navigator {
                 skip();
             } else {
                 dig(grid, inTheWay == null ? mineTarget : inTheWay);
+                lastProgress = ticks;
             }
             return true;
         }
@@ -583,6 +630,11 @@ final class Navigator {
 
     private static boolean above(Pos p, Pos block) {
         return p.x() == block.x() && p.z() == block.z() && p.y() > block.y();
+    }
+
+    private Goal veinGoal(WorldGrid grid) {
+        List<Pos> open = vein.stream().filter(p -> !deferred.contains(p)).toList();
+        return mineGoal(grid, open.isEmpty() ? List.of(mineTarget) : open);
     }
 
     private void skip() {
@@ -676,7 +728,8 @@ final class Navigator {
             return false;
         }
         if (range == 0) {
-            stop("No more reachable blocks of that type in the loaded area.");
+            if (ticks % 600 == 0) say("Nothing reachable nearby. Waiting; raise Range to travel.");
+            skipped.removeIf(p -> ticks % 600 == 0);
             return true;
         }
         // Space the legs so that neighbouring loops see overlapping terrain.
@@ -689,7 +742,11 @@ final class Navigator {
         if (waypoint == null) {
             waypoint = spiral.next();
             if ((long) waypoint.ring() * spacing > range * 16L) {
-                stop("Searched out to " + range + " chunks and found no more.");
+                say("Searched out to " + range + " chunks. Starting the search again.");
+                spiral = new Spiral();
+                waypoint = null;
+                skipped.clear();
+                visitedCaves.clear();
                 return true;
             }
             goal = null;
@@ -728,11 +785,14 @@ final class Navigator {
         return best;
     }
 
-    /** Nearest match in every loaded chunk. Without digging, only blocks with an open side count. */
+    /**
+     * The cheapest matching block to get to. Nearby candidates are all given to one search, so the
+     * choice reflects the real route (digging, climbing, water) rather than straight-line distance.
+     */
     private Pos findTarget(WorldGrid grid, Pos feet) {
-        Pos best = null;
-        double bestScore = Double.MAX_VALUE;
-        int view = mc.options.getEffectiveRenderDistance() + 1;
+        record Candidate(Pos pos, double rough) {}
+        List<Candidate> candidates = new ArrayList<>();
+        int view = (MAX_TARGET_DISTANCE >> 4) + 1;
         for (int cx = (feet.x() >> 4) - view; cx <= (feet.x() >> 4) + view; cx++) {
             for (int cz = (feet.z() >> 4) - view; cz <= (feet.z() >> 4) + view; cz++) {
                 if (!mc.level.getChunkSource().hasChunk(cx, cz)) continue;
@@ -746,21 +806,41 @@ final class Navigator {
                         if (!matches(sections[i].getBlockState(x, y, z).getBlock())) continue;
                         Pos p = new Pos((cx << 4) + x, baseY + y, (cz << 4) + z);
                         double d = p.distance(feet);
-                        if (d < bestScore && !skipped.contains(p) && !deferred.contains(p) && d <= MAX_TARGET_DISTANCE && (allowDigging || exposed(grid, p))
-                                && grid.safeToMine(p) && !Goal.submerged(grid, p)) {
-                            // Rock in the way counts heavily; too much of it rules the block out.
-                            int rock = Goal.solidBetween(grid, feet.up(), p, 13);
-                            double score = d + rock * 4;
-                            if (rock <= 12 && score < bestScore) {
-                                best = p;
-                                bestScore = score;
-                            }
-                        }
+                        if (d <= MAX_TARGET_DISTANCE && !skipped.contains(p)) candidates.add(new Candidate(p, d));
                     }
                 }
             }
         }
-        return best;
+        candidates.sort(Comparator.comparingDouble(Candidate::rough));
+        List<Candidate> short_list = new ArrayList<>();
+        for (Candidate c : candidates.subList(0, Math.min(candidates.size(), 200))) {
+            Pos p = c.pos();
+            if (!(allowDigging || exposed(grid, p)) || !grid.safeToMine(p) || Goal.submerged(grid, p)) continue;
+            short_list.add(new Candidate(p, c.rough() + 2 * Goal.solidBetween(grid, feet.up(), p, 30)));
+        }
+        if (short_list.isEmpty()) return null;
+        short_list.sort(Comparator.comparingDouble(Candidate::rough));
+        List<Pos> best = short_list.stream().limit(24).map(Candidate::pos).toList();
+
+        var result = new Pathfinder(grid, allowDigging).find(feet, mineGoal(grid, best), 20000, 60);
+        if (result.complete()) {
+            Pos end = result.path().get(result.path().size() - 1);
+            for (Pos p : best) {
+                if (Goal.canReach(end, p) || Goal.canSee(grid, end, p)) return p;
+            }
+        }
+        return best.get(0);
+    }
+
+    /** Stand anywhere from which one of these blocks can be mined safely. */
+    private Goal mineGoal(WorldGrid grid, List<Pos> ores) {
+        List<Goal> goals = new ArrayList<>();
+        for (Pos ore : ores) {
+            // Never stand on top of a block that has a long drop or lava under it.
+            goals.add(Goal.mine(grid, ore, p -> grid.cell(p.up()) != Cell.WATER
+                    && !(above(p, ore) && !Goal.safeBelow(grid, ore))));
+        }
+        return Goal.any(goals);
     }
 
     private static boolean exposed(WorldGrid grid, Pos p) {
@@ -864,6 +944,7 @@ final class Navigator {
     private void build(WorldGrid grid, Pos from, Pos to) {
         LocalPlayer player = mc.player;
         if (!allowBuilding || !Supplies.hold(mc, Supplies::building) || ++buildTicks > 100) {
+            if (buildTicks > 100) WorldGrid.UNPLACEABLE.add(to.down());
             path = List.of();
             buildTicks = 0;
             return;

@@ -116,6 +116,22 @@ public interface Goal {
         };
     }
 
+    /** Reached when any one of the goals is; the search then picks whichever is cheapest. */
+    static Goal any(Collection<Goal> goals) {
+        List<Goal> copy = List.copyOf(goals);
+        return new Goal() {
+            public boolean reached(Pos p) {
+                for (Goal g : copy) if (g.reached(p)) return true;
+                return false;
+            }
+            public double estimate(Pos p) {
+                double best = Double.MAX_VALUE;
+                for (Goal g : copy) best = Math.min(best, g.estimate(p));
+                return best;
+            }
+        };
+    }
+
     static Goal mine(Collection<Pos> targets) {
         return mine(targets, p -> true);
     }

@@ -17,6 +17,9 @@ public interface Grid {
     /** False for blocks that stop the player jumping, such as honey. */
     default boolean canJumpFrom(Pos p) { return true; }
 
+    /** False where placing a block has already failed. */
+    default boolean canPlace(Pos p) { return true; }
+
     /** True for places best not walked through, such as where junk was thrown. */
     default boolean avoid(Pos p) { return false; }
 

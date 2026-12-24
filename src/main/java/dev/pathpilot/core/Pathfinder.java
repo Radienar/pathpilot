@@ -12,6 +12,12 @@ public final class Pathfinder {
     private static final double PLACE_COST = 20;
     /** A walking route this much longer than the direct distance is worth comparing with building. */
     private static final double DETOUR_ALLOWANCE = 30;
+    /**
+     * Ways of judging an unfinished route. Small divisors favour cheap routes; large ones favour
+     * ground gained, which is what gets a tunnel started when rock is in the way.
+     */
+    private static final double[] COEFFICIENTS = {1.5, 2.5, 5, 10, 25, 60};
+    private static final double MIN_PARTIAL_DISTANCE = 4;
 
     /** complete is false when the path only gets closer to the goal. */
     public record Result(List<Pos> path, boolean complete) {}
@@ -73,8 +79,11 @@ public final class Pathfinder {
         Node first = new Node(start, null, 0, goal.estimate(start), 0, false);
         open.add(first);
         best.put(start, 0.0);
-        Node closest = first;
-        double closestScore = goal.estimate(start);
+        Node[] closest = new Node[COEFFICIENTS.length];
+        double[] closestScore = new double[COEFFICIENTS.length];
+        Arrays.fill(closest, first);
+        Arrays.fill(closestScore, goal.estimate(start));
+        double weight = canDig ? 1.8 : 1;
         long deadline = System.nanoTime() + maxMillis * 1_000_000;
         int expanded = 0;
 
@@ -83,16 +92,19 @@ public final class Pathfinder {
             if (node.cost > best.get(node.pos)) continue;
             if (goal.reached(node.pos)) return new Search(new Result(trace(node), true), node.cost);
             // For partial routes, weigh the effort spent as well as the distance left.
-            double score = goal.estimate(node.pos) + (node.cost - node.placed * (PLACE_COST - 1)) * 0.15;
-            if (score < closestScore) {
-                closest = node;
-                closestScore = score;
+            double spent = node.cost - node.placed * (PLACE_COST - 1);
+            for (int i = 0; i < COEFFICIENTS.length; i++) {
+                double score = goal.estimate(node.pos) + spent / COEFFICIENTS[i];
+                if (score < closestScore[i]) {
+                    closest[i] = node;
+                    closestScore[i] = score;
+                }
             }
             neighbours(node.pos, (next, step) -> {
                 double cost = node.cost + step * (previous.contains(next) ? 0.85 : 1) + caution(next) + turning(node, next);
                 if (cost < best.getOrDefault(next, NO)) {
                     best.put(next, cost);
-                    open.add(new Node(next, node, cost, cost + goal.estimate(next), node.placed, false));
+                    open.add(new Node(next, node, cost, cost + goal.estimate(next) * weight, node.placed, false));
                 }
             });
             if (node.placed < blocks) {
@@ -100,12 +112,20 @@ public final class Pathfinder {
                     double cost = node.cost + step + caution(next);
                     if (cost < best.getOrDefault(next, NO)) {
                         best.put(next, cost);
-                        open.add(new Node(next, node, cost, cost + goal.estimate(next), node.placed + 1, true));
+                        open.add(new Node(next, node, cost, cost + goal.estimate(next) * weight, node.placed + 1, true));
                     }
                 });
             }
         }
-        return new Search(new Result(trace(closest), false), closest.cost);
+        // The most economical partial route that still gets somewhere.
+        Node partial = closest[COEFFICIENTS.length - 1];
+        for (Node candidate : closest) {
+            if (candidate.pos.distance(start) >= MIN_PARTIAL_DISTANCE) {
+                partial = candidate;
+                break;
+            }
+        }
+        return new Search(new Result(trace(partial), false), partial.cost);
     }
 
     private final Map<Pos, Double> cautions = new HashMap<>();
@@ -217,12 +237,12 @@ public final class Pathfinder {
             Pos side = p.add(s[0], 0, s[1]);
             // Never over lava or unloaded chunks: those read as BLOCKED.
             if (grid.cell(side) == Cell.OPEN && passable(side.up()) && !supported(side)
-                    && grid.cell(side.down()) != Cell.BLOCKED) {
+                    && grid.cell(side.down()) != Cell.BLOCKED && grid.canPlace(side.down())) {
                 out.accept(side, PLACE_COST);
             }
         }
         double headroom = clear(p.add(0, 2, 0));
-        if (grid.cell(p) == Cell.OPEN && grid.cell(p.up()) == Cell.OPEN && headroom < NO
+        if (grid.cell(p) == Cell.OPEN && grid.cell(p.up()) == Cell.OPEN && headroom < NO && grid.canPlace(p)
                 && (grid.cell(p.down()) != Cell.SOLID || grid.canJumpFrom(p.down()))) {
             out.accept(p.up(), PLACE_COST + headroom);
         }
