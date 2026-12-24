@@ -8,6 +8,10 @@ public final class Pathfinder {
     private static final int[][] SIDES = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
     private static final int MAX_DROP = 3, MAX_WATER_DROP = 20;
     private static final double NO = Double.POSITIVE_INFINITY;
+    /** Placing is expensive, so ground that already exists is used first. */
+    private static final double PLACE_COST = 20;
+    /** A walking route this much longer than the direct distance is worth comparing with building. */
+    private static final double DETOUR_ALLOWANCE = 30;
 
     /** complete is false when the path only gets closer to the goal. */
     public record Result(List<Pos> path, boolean complete) {}
@@ -41,7 +45,29 @@ public final class Pathfinder {
         return this;
     }
 
+    private record Search(Result result, double cost) {}
+
     public Result find(Pos start, Goal goal, int maxNodes, long maxMillis) {
+        Search walking = search(start, goal, maxNodes, maxMillis, 0);
+        if (blocks == 0) return walking.result;
+        boolean walks = walking.result.complete();
+        if (walks && walking.cost <= goal.estimate(start) + DETOUR_ALLOWANCE) return walking.result;
+
+        Search building = search(start, goal, maxNodes, maxMillis, blocks);
+        if (building.result.complete()) {
+            return !walks || building.cost < walking.cost ? building.result : walking.result;
+        }
+        if (walks) return walking.result;
+        // Neither arrives: only build if it gets noticeably closer.
+        return goal.estimate(end(building.result)) < goal.estimate(end(walking.result)) - 6
+                ? building.result : walking.result;
+    }
+
+    private static Pos end(Result result) {
+        return result.path().get(result.path().size() - 1);
+    }
+
+    private Search search(Pos start, Goal goal, int maxNodes, long maxMillis, int blocks) {
         PriorityQueue<Node> open = new PriorityQueue<>(Comparator.comparingDouble(Node::score));
         Map<Pos, Double> best = new HashMap<>();
         Node first = new Node(start, null, 0, goal.estimate(start), 0, false);
@@ -55,9 +81,9 @@ public final class Pathfinder {
         while (!open.isEmpty() && expanded++ < maxNodes && System.nanoTime() < deadline) {
             Node node = open.poll();
             if (node.cost > best.get(node.pos)) continue;
-            if (goal.reached(node.pos)) return new Result(trace(node), true);
+            if (goal.reached(node.pos)) return new Search(new Result(trace(node), true), node.cost);
             // For partial routes, weigh the effort spent as well as the distance left.
-            double score = goal.estimate(node.pos) + node.cost * 0.15;
+            double score = goal.estimate(node.pos) + (node.cost - node.placed * (PLACE_COST - 1)) * 0.15;
             if (score < closestScore) {
                 closest = node;
                 closestScore = score;
@@ -79,7 +105,7 @@ public final class Pathfinder {
                 });
             }
         }
-        return new Result(trace(closest), false);
+        return new Search(new Result(trace(closest), false), closest.cost);
     }
 
     private final Map<Pos, Double> cautions = new HashMap<>();
@@ -163,7 +189,7 @@ public final class Pathfinder {
 
         // Swim up or down.
         Pos above = p.up();
-        if (swimming && passable(above) && passable(above.up())) out.accept(above, 2);
+        if (swimming && grid.cell(above) == Cell.WATER && passable(above.up())) out.accept(above, 2);
         Pos below = p.down();
         if (grid.cell(below) == Cell.WATER) out.accept(below, travel(below));
 
@@ -192,13 +218,13 @@ public final class Pathfinder {
             // Never over lava or unloaded chunks: those read as BLOCKED.
             if (grid.cell(side) == Cell.OPEN && passable(side.up()) && !supported(side)
                     && grid.cell(side.down()) != Cell.BLOCKED) {
-                out.accept(side, 8);
+                out.accept(side, PLACE_COST);
             }
         }
         double headroom = clear(p.add(0, 2, 0));
         if (grid.cell(p) == Cell.OPEN && grid.cell(p.up()) == Cell.OPEN && headroom < NO
                 && (grid.cell(p.down()) != Cell.SOLID || grid.canJumpFrom(p.down()))) {
-            out.accept(p.up(), 6 + headroom);
+            out.accept(p.up(), PLACE_COST + headroom);
         }
     }
 

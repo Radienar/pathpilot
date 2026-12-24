@@ -176,7 +176,7 @@ final class Survival {
             nav.press(keys.keyUp);
             nav.press(keys.keySprint);
         }
-        if (to.y() > feet.y() || player.isInWater() || player.horizontalCollision) nav.press(keys.keyJump);
+        if (to.y() > feet.y() || player.isUnderWater() || player.horizontalCollision) nav.press(keys.keyJump);
     }
 
     private static boolean nearHazard(WorldGrid grid, Pos p) {

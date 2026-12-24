@@ -160,7 +160,7 @@ public class PathfinderTest {
         check("a long drop under a block is not", !Goal.safeBelow(g, new Pos(0, -1, 0)));
 
         g = new Flat();
-        for (int z = -12; z <= 12; z++) for (int y = 0; y < 2; y++) g.set(3, y, z, Grid.Cell.SOLID);
+        for (int z = -40; z <= 40; z++) for (int y = 0; y < 2; y++) g.set(3, y, z, Grid.Cell.SOLID);
         r = new Pathfinder(g, false, 16, false).find(start, Goal.block(end), 30000, 2000);
         check("builds over a long wall instead of going round",
                 r.complete() && r.path().stream().allMatch(p -> Math.abs(p.z()) <= 1));
@@ -209,6 +209,25 @@ public class PathfinderTest {
             followed &= r.path().contains(middle);
         }
         check("sticks with the previous route when two are as good", followed);
+
+        g = new Flat();
+        for (int z = -8; z <= 8; z++) for (int y = 0; y < 2; y++) g.set(3, y, z, Grid.Cell.SOLID);
+        r = new Pathfinder(g, false, 16, false).find(start, Goal.block(end), 30000, 2000);
+        check("walks a short detour instead of building",
+                r.complete() && r.path().stream().anyMatch(p -> Math.abs(p.z()) >= 9)
+                        && r.path().stream().allMatch(p -> p.y() == 0));
+
+        // A shallow dip: walk down into it and jump out rather than bridging over.
+        g = new Flat();
+        for (int z = -20; z <= 20; z++) for (int x = 2; x <= 4; x++) g.set(x, -1, z, Grid.Cell.OPEN);
+        r = new Pathfinder(g, false, 16, false).find(start, Goal.block(end), 30000, 2000);
+        check("uses the ground below instead of bridging",
+                r.complete() && r.path().stream().anyMatch(p -> p.y() == -1));
+
+        g = new Flat();
+        g.set(0, 0, 0, Grid.Cell.WATER);
+        r = run(g, start, Goal.block(new Pos(0, 1, 0)), false);
+        check("does not swim up into open air", !r.complete());
 
         System.exit(failures == 0 ? 0 : 1);
     }

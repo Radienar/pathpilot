@@ -50,6 +50,7 @@ final class Navigator {
     boolean allowBuilding = true;
     boolean autoEat = true;
     private boolean eating;
+    private int surfacing;
     private int nextPlace, buildTicks;
     final Camera camera = new Camera();
     private final Survival survival = new Survival(this);
@@ -142,6 +143,7 @@ final class Navigator {
         followed = null;
         mineTarget = null;
         eating = false;
+        surfacing = 0;
         nextPlace = buildTicks = 0;
         destination = null;
         waypoint = null;
@@ -194,6 +196,9 @@ final class Navigator {
         }
         ticks++;
         release();
+        // Keep stroking for a few ticks after the head breaks the surface, to avoid twitching.
+        if (player.isUnderWater()) surfacing = 5;
+        else if (surfacing > 0) surfacing--;
         drawOres();
 
         WorldGrid grid = new WorldGrid(mc.level);
@@ -418,7 +423,7 @@ final class Navigator {
         boolean rounding = flat < 0.8 && index + 1 < path.size() && path.get(index + 1).y() == to.y()
                 && Pathfinder.straightWalk(grid, player.getX(), player.getZ(), path.get(index + 1));
         boolean level = feet.y() == to.y()
-                || (player.isInWater() && player.getY() > to.y() - 0.6 && player.getY() < to.y() + 0.9);
+                || (player.isInWater() && Math.abs(player.getY() - to.y()) < 0.9);
         if ((flat < 0.35 || rounding) && level) {
             index++;
             stuckTicks = 0;
@@ -468,10 +473,10 @@ final class Navigator {
             if (flat > 4 && camera.facing(12) && !player.isInWater()) keys.keySprint.setDown(true);
         }
         boolean stepUp = to.y() > feet.y() && player.onGround() && flat < 1.4;
-        boolean swim = player.isInWater() && (to.y() > feet.y()
-                || (to.y() == feet.y() && (player.getY() < to.y() + 0.3 || player.horizontalCollision)));
-        boolean dive = player.isInWater() && !swim
-                && (to.y() < feet.y() || (grid.cell(to) == Cell.WATER && player.getY() > to.y() + 0.8));
+        // In water, jump only to get our head back out, or to climb a bank we are pressed against.
+        // Standing in shallow water needs no swimming at all.
+        boolean swim = player.isInWater() && to.y() >= feet.y() && (surfacing > 0 || player.horizontalCollision);
+        boolean dive = player.isInWater() && to.y() < feet.y();
         boolean hop = flat > 5.5 && camera.facing(6) && player.isSprinting() && player.onGround()
                 && grid.cell(feet.add(0, 2, 0)) == Cell.OPEN;
         keys.keyJump.setDown(stepUp || swim || hop);
@@ -487,7 +492,6 @@ final class Navigator {
             veinStarted = true;
             deferred.clear();
             veinRetries = 0;
-            gatherNear(grid, mineTarget);
             // The new gap may expose nearby blocks that were out of reach.
             Pos mined = mineTarget;
             skipped.removeIf(p -> p.distance(mined) < 6);
@@ -540,7 +544,7 @@ final class Navigator {
                     bestGoalEstimate = Double.MAX_VALUE;
                 }
             }
-            if (mineTarget == null) return explore(feet);
+            if (mineTarget == null) return !vein.isEmpty() || explore(feet);
         }
         if (mc.player.isUnderWater() || Goal.submerged(grid, mineTarget)) {
             skip();
@@ -581,18 +585,6 @@ final class Navigator {
         return p.x() == block.x() && p.z() == block.z() && p.y() > block.y();
     }
 
-    /** Matching blocks a short gap away belong to the same patch of ore. */
-    private void gatherNear(WorldGrid grid, Pos around) {
-        for (int x = -3; x <= 3; x++) {
-            for (int y = -3; y <= 3; y++) {
-                for (int z = -3; z <= 3; z++) {
-                    Pos p = around.add(x, y, z);
-                    if (matches(grid.state(p).getBlock())) vein.add(p);
-                }
-            }
-        }
-    }
-
     private void skip() {
         (vein.contains(mineTarget) ? deferred : skipped).add(mineTarget);
         mineTarget = null;
@@ -616,31 +608,42 @@ final class Navigator {
         return BuiltInRegistries.BLOCK.getKey(block).toString().replace(":deepslate_", ":");
     }
 
-    /** Finish the current vein before looking for another one. */
+    /**
+     * Once a vein is chosen it is the only thing mined until it is finished or proves unreachable.
+     * Its blocks are fixed at that moment, so nothing else can pull the player away.
+     */
     private Pos nextTarget(WorldGrid grid, Pos feet) {
-        vein.removeIf(p -> skipped.contains(p) || !matches(grid.state(p).getBlock()) || !grid.safeToMine(p)
-                || Goal.submerged(grid, p));
-        if (!vein.isEmpty() && deferred.containsAll(vein) && veinRetries++ < 1) deferred.clear();
-        Pos inVein = vein.stream().filter(p -> !deferred.contains(p)).min(Comparator.comparingDouble(p -> p.distance(feet))).orElse(null);
-        if (inVein != null) return inVein;
+        if (!vein.isEmpty()) {
+            vein.removeIf(p -> !matches(grid.state(p).getBlock()) || !grid.safeToMine(p) || Goal.submerged(grid, p));
+            if (!vein.isEmpty() && deferred.containsAll(vein)) {
+                if (veinRetries++ < 3) {
+                    deferred.clear();
+                } else {
+                    say("Couldn't reach the last " + vein.size() + " of that vein.");
+                    skipped.addAll(vein);
+                    vein.clear();
+                }
+            }
+            if (!vein.isEmpty()) {
+                return vein.stream().filter(p -> !deferred.contains(p))
+                        .min(Comparator.comparingDouble(p -> p.distance(feet))).orElse(null);
+            }
+        }
 
         Pos found = findTarget(grid, feet);
-        if (found != null) {
-            veinStarted = false;
-            veinRetries = 0;
-            vein.removeIf(p -> p.distance(found) > 16);
-            deferred.retainAll(vein);
-        }
         if (found == null) return null;
-        // Remember every connected block, including diagonal neighbours.
+        veinStarted = false;
+        veinRetries = 0;
+        deferred.clear();
+        // Every matching block that touches the vein, or sits one block away from it.
         ArrayDeque<Pos> queue = new ArrayDeque<>(List.of(found));
         Set<Pos> seen = new HashSet<>(queue);
-        while (!queue.isEmpty() && seen.size() < 128) {
+        while (!queue.isEmpty() && vein.size() < 128) {
             Pos p = queue.poll();
             vein.add(p);
-            for (int x = -1; x <= 1; x++) {
-                for (int y = -1; y <= 1; y++) {
-                    for (int z = -1; z <= 1; z++) {
+            for (int x = -2; x <= 2; x++) {
+                for (int y = -2; y <= 2; y++) {
+                    for (int z = -2; z <= 2; z++) {
                         Pos n = p.add(x, y, z);
                         if (seen.add(n) && matches(grid.state(n).getBlock())) queue.add(n);
                     }
@@ -817,7 +820,7 @@ final class Navigator {
             mc.options.keyAttack.setDown(true);
         }
         // Stay afloat while mining from water.
-        if (player.isInWater()) mc.options.keyJump.setDown(true);
+        if (player.isUnderWater()) mc.options.keyJump.setDown(true);
     }
 
     /** Returns true while eating, which pauses everything else. */
@@ -841,7 +844,7 @@ final class Navigator {
             camera.look(player.getYRot(), -90);
             return true; // look away before using
         }
-        if (player.isInWater()) mc.options.keyJump.setDown(true);
+        if (player.isUnderWater()) mc.options.keyJump.setDown(true);
         mc.options.keyUse.setDown(true);
         return true;
     }
