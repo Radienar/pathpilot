@@ -11,6 +11,15 @@ public interface Grid {
 
     Cell cell(Pos p);
 
+    /** Height of the top of a SOLID cell, from 0 to 1. Slabs are 0.5. */
+    default double surface(Pos p) { return 1; }
+
+    /** False for blocks that stop the player jumping, such as honey. */
+    default boolean canJumpFrom(Pos p) { return true; }
+
+    /** True for blocks that hurt: lava, fire, cactus and the like. */
+    default boolean hazard(Pos p) { return false; }
+
     /** Extra cost of breaking a SOLID cell, or infinity if it must not be broken. */
     double breakCost(Pos p);
 }

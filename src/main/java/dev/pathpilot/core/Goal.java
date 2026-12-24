@@ -75,6 +75,18 @@ public interface Goal {
         return solid;
     }
 
+    /** True if there is something to land on, and no lava, within 3 blocks under this block. */
+    static boolean safeBelow(Grid grid, Pos block) {
+        Pos p = block.down();
+        for (int i = 0; i < 3; i++, p = p.down()) {
+            if (grid.hazard(p)) return false;
+            Grid.Cell c = grid.cell(p);
+            if (c == Grid.Cell.SOLID || c == Grid.Cell.WATER) return true;
+            if (c == Grid.Cell.BLOCKED) return false;
+        }
+        return false;
+    }
+
     static Goal mine(Collection<Pos> targets) {
         return mine(targets, p -> true);
     }

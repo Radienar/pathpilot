@@ -54,7 +54,7 @@ public final class Pathfinder {
                 closestEstimate = estimate;
             }
             neighbours(node.pos, (next, step) -> {
-                double cost = node.cost + step;
+                double cost = node.cost + step + caution(next) + turning(node, next);
                 if (cost < best.getOrDefault(next, NO)) {
                     best.put(next, cost);
                     open.add(new Node(next, node, cost, cost + goal.estimate(next), node.placed, false));
@@ -62,7 +62,7 @@ public final class Pathfinder {
             });
             if (node.placed < blocks) {
                 building(node, (next, step) -> {
-                    double cost = node.cost + step;
+                    double cost = node.cost + step + caution(next);
                     if (cost < best.getOrDefault(next, NO)) {
                         best.put(next, cost);
                         open.add(new Node(next, node, cost, cost + goal.estimate(next), node.placed + 1, true));
@@ -71,6 +71,36 @@ public final class Pathfinder {
             }
         }
         return new Result(trace(closest), false);
+    }
+
+    private final Map<Pos, Double> cautions = new HashMap<>();
+
+    /** A careful player keeps away from things that burn and from the edges of long drops. */
+    private double caution(Pos p) {
+        return cautions.computeIfAbsent(p, at -> {
+            for (int x = -1; x <= 1; x++) {
+                for (int z = -1; z <= 1; z++) {
+                    if (grid.hazard(at.add(x, 0, z)) || grid.hazard(at.add(x, -1, z))) return 12.0;
+                }
+            }
+            for (int[] s : SIDES) {
+                Pos side = at.add(s[0], 0, s[1]);
+                if (grid.cell(side) == Cell.OPEN && grid.cell(side.down()) == Cell.OPEN
+                        && grid.cell(side.add(0, -2, 0)) == Cell.OPEN && grid.cell(side.add(0, -3, 0)) == Cell.OPEN
+                        && grid.cell(side.add(0, -4, 0)) != Cell.WATER) {
+                    return 0.7;
+                }
+            }
+            return 0.0;
+        });
+    }
+
+    /** A slight preference for carrying on in the same direction, so routes don't zigzag. */
+    private static double turning(Node node, Pos next) {
+        if (node.parent == null) return 0;
+        boolean same = node.pos.x() - node.parent.pos.x() == next.x() - node.pos.x()
+                && node.pos.z() - node.parent.pos.z() == next.z() - node.pos.z();
+        return same ? 0 : 0.15;
     }
 
     private interface Sink { void accept(Pos next, double cost); }
@@ -87,7 +117,7 @@ public final class Pathfinder {
             // Jump up one block.
             Pos up = side.up();
             double rise = clear(p.add(0, 2, 0)) + clear(up) + clear(up.up());
-            if (rise < NO && grid.cell(side) == Cell.SOLID) out.accept(up, 2 + rise);
+            if (rise < NO && grid.cell(side) == Cell.SOLID && canRise(p, side, swimming)) out.accept(up, 2 + rise);
 
             // Dig a stair step downward, safer than sinking a shaft.
             Pos step = side.down();
@@ -131,6 +161,16 @@ public final class Pathfinder {
         if (grid.cell(below) == Cell.SOLID && dig < NO && supported(below)) out.accept(below, 1 + dig);
     }
 
+    /** Whether a jump from p can get on top of the block at side. */
+    private boolean canRise(Pos p, Pos side, boolean swimming) {
+        if (swimming) return true;
+        Pos floor = p.down();
+        boolean natural = grid.cell(floor) == Cell.SOLID;
+        if (natural && !grid.canJumpFrom(floor)) return false;
+        // A jump clears about 1.25 blocks.
+        return 1 + grid.surface(side) - (natural ? grid.surface(floor) : 1) <= 1.2;
+    }
+
     /** Moves that need a block placed: bridging sideways and pillaring up. */
     private void building(Node node, Sink out) {
         Pos p = node.pos;
@@ -144,7 +184,8 @@ public final class Pathfinder {
             }
         }
         double headroom = clear(p.add(0, 2, 0));
-        if (grid.cell(p) == Cell.OPEN && grid.cell(p.up()) == Cell.OPEN && headroom < NO) {
+        if (grid.cell(p) == Cell.OPEN && grid.cell(p.up()) == Cell.OPEN && headroom < NO
+                && (grid.cell(p.down()) != Cell.SOLID || grid.canJumpFrom(p.down()))) {
             out.accept(p.up(), 9 + headroom);
         }
     }

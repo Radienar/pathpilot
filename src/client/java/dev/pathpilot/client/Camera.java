@@ -10,9 +10,13 @@ final class Camera {
 
     private float yaw, pitch;
     private boolean active;
+    private double ease = EASE;
+    private final java.util.Random random = new java.util.Random();
     private long last = System.nanoTime();
 
     void look(float yaw, float pitch) {
+        // Each new movement of the view has its own speed.
+        if (Math.abs(Mth.wrapDegrees(yaw - this.yaw)) > 15) ease = EASE * (0.7 + random.nextDouble() * 0.6);
         this.yaw = yaw;
         this.pitch = pitch;
         active = true;
@@ -33,10 +37,11 @@ final class Camera {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
         if (!active || player == null || mc.screen != null) return;
-        double blend = 1 - Math.exp(-EASE * seconds), limit = MAX_SPEED * seconds;
-        double turn = Mth.wrapDegrees(yaw - player.getYRot()) * blend;
-        double tilt = (pitch - player.getXRot()) * blend;
+        double blend = 1 - Math.exp(-ease * seconds), limit = MAX_SPEED * seconds;
+        double drift = now / 1e9;
+        double turn = Mth.wrapDegrees(yaw + (float) (Math.sin(drift * 1.7) * 0.6) - player.getYRot()) * blend;
+        double tilt = (pitch + Math.sin(drift * 2.3) * 0.4 - player.getXRot()) * blend;
         player.setYRot(player.getYRot() + (float) Math.max(-limit, Math.min(limit, turn)));
-        player.setXRot(player.getXRot() + (float) Math.max(-limit, Math.min(limit, tilt)));
+        player.setXRot(Mth.clamp(player.getXRot() + (float) Math.max(-limit, Math.min(limit, tilt)), -90, 90));
     }
 }

@@ -52,7 +52,7 @@ final class Navigator {
     private boolean defending;
     private Pos cave;
     private final List<Pos> visitedCaves = new ArrayList<>();
-    private int caveFails;
+    private int caveFails, pause;
     Pos home;
 
     private Task task = Task.IDLE;
@@ -142,6 +142,7 @@ final class Navigator {
         cave = null;
         visitedCaves.clear();
         caveFails = 0;
+        pause = 0;
     }
 
     private void say(String text) {
@@ -340,6 +341,8 @@ final class Navigator {
         // Cut corners: skip waypoints that can be reached in a straight line.
         while (index + 1 < path.size() && index < path.size() && feet.y() == to.y()
                 && path.get(index + 1).y() == to.y() && player.onGround()
+                && Math.hypot(path.get(index + 1).x() + 0.5 - player.getX(),
+                        path.get(index + 1).z() + 0.5 - player.getZ()) <= 7
                 && Pathfinder.straightWalk(grid, player.getX(), player.getZ(), path.get(index + 1))) {
             to = path.get(++index);
             dx = to.x() + 0.5 - player.getX();
@@ -354,6 +357,7 @@ final class Navigator {
             camera.look(yawTo(dx, dz), 10 + (float) Math.max(-20, Math.min(30, (feet.y() - to.y()) * 20)));
             // Turn first on sharp corners, so we don't drift off ledges.
             if (camera.facing(flat < 1.5 ? 30 : 55)) keys.keyUp.setDown(true);
+            if (flat > 4 && camera.facing(12) && !player.isInWater()) keys.keySprint.setDown(true);
         }
         boolean stepUp = to.y() > feet.y() && player.onGround() && flat < 1.4;
         boolean swim = player.isInWater()
@@ -399,7 +403,11 @@ final class Navigator {
                 nextScan = ticks + 40;
                 mineTarget = nextTarget(grid, feet);
                 if (mineTarget != null) {
-                    goal = Goal.mine(List.of(mineTarget), p -> grid.cell(p.up()) != Cell.WATER);
+                    Pos ore = mineTarget;
+                    // Never stand on top of a block that has a long drop or lava under it.
+                    goal = Goal.mine(List.of(ore), p -> grid.cell(p.up()) != Cell.WATER
+                            && !(above(p, ore) && !Goal.safeBelow(grid, ore)));
+                    pause = 4 + (int) (Math.random() * 6);
                     path = List.of();
                     miningTicks = 0;
                     replans = 0;
@@ -412,14 +420,19 @@ final class Navigator {
             skip();
             return true;
         }
+        // A moment to look at a newly spotted block before heading off.
+        if (pause > 0) {
+            pause--;
+            lookAt(aimPoint(mineTarget));
+            return true;
+        }
+        // Mining the floor out here would mean a fall: walk or build to another side instead.
+        if (above(feet, mineTarget) && !Goal.safeBelow(grid, mineTarget)) return false;
         boolean steady = mc.player.onGround() || mc.player.isInWater();
         boolean visible = blocking(mineTarget) == null;
         if (steady && (visible || goal.reached(feet))) {
-            boolean underFeet = mineTarget.x() == feet.x() && mineTarget.z() == feet.z() && mineTarget.y() < feet.y();
             Pos inTheWay = blocking(mineTarget);
             boolean stuck = ++miningTicks > 400
-                    // Never open a hole under the player unless there is ground right below it.
-                    || (underFeet && grid.cell(mineTarget.down()) != Cell.SOLID)
                     || mineTarget.equals(inTheWay)
                     || (inTheWay != null && !(mayDig() && grid.safeToBreak(inTheWay)));
             if (stuck) {
@@ -430,6 +443,10 @@ final class Navigator {
             return true;
         }
         return false;
+    }
+
+    private static boolean above(Pos p, Pos block) {
+        return p.x() == block.x() && p.z() == block.z() && p.y() > block.y();
     }
 
     private void skip() {
@@ -606,8 +623,10 @@ final class Navigator {
     /** The point on a block to look at: the near side, at middle height. */
     private Vec3 aimPoint(Pos p) {
         Vec3 eye = mc.player.getEyePosition();
-        return new Vec3(Math.max(p.x() + 0.1, Math.min(eye.x, p.x() + 0.9)), p.y() + 0.5,
-                Math.max(p.z() + 0.1, Math.min(eye.z, p.z() + 0.9)));
+        int hash = p.hashCode() * 0x9E3779B1;
+        double a = ((hash >>> 8 & 255) / 255.0 - 0.5) * 0.2, b = ((hash >>> 20 & 255) / 255.0 - 0.5) * 0.2;
+        return new Vec3(Math.max(p.x() + 0.15, Math.min(eye.x + a, p.x() + 0.85)), p.y() + 0.5 + b,
+                Math.max(p.z() + 0.15, Math.min(eye.z - a, p.z() + 0.85)));
     }
 
     /** Null if the block is in reach and in sight, otherwise what is in front (or itself if too far). */

@@ -33,7 +33,17 @@ final class WorldGrid implements Grid {
                 || b == Blocks.CAMPFIRE || b == Blocks.SOUL_CAMPFIRE;
     }
 
-    boolean hazard(Pos p) { return loaded(p) && harmful(state(p).getBlock()); }
+    @Override
+    public double surface(Pos p) {
+        VoxelShape shape = state(p).getCollisionShape(level, toBlock(p));
+        return shape.isEmpty() ? 1 : Math.min(1, shape.max(Direction.Axis.Y));
+    }
+
+    @Override
+    public boolean canJumpFrom(Pos p) { return state(p).getBlock() != Blocks.HONEY_BLOCK; }
+
+    @Override
+    public boolean hazard(Pos p) { return loaded(p) && harmful(state(p).getBlock()); }
 
     @Override
     public Cell cell(Pos p) {

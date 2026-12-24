@@ -4,6 +4,10 @@ import java.util.*;
 public class PathfinderTest {
     static class Flat implements Grid {
         final Map<Pos, Cell> blocks = new HashMap<>();
+        final Set<Pos> honey = new HashSet<>(), slabs = new HashSet<>(), lava = new HashSet<>();
+        public boolean canJumpFrom(Pos p) { return !honey.contains(p); }
+        public double surface(Pos p) { return slabs.contains(p) ? 0.5 : 1; }
+        public boolean hazard(Pos p) { return lava.contains(p); }
         public Cell cell(Pos p) { return blocks.getOrDefault(p, p.y() < 0 ? Cell.SOLID : Cell.OPEN); }
         public double breakCost(Pos p) { return p.y() < -5 ? Double.POSITIVE_INFINITY : 4; }
         void set(int x, int y, int z, Cell c) { blocks.put(new Pos(x, y, z), c); }
@@ -132,6 +136,26 @@ public class PathfinderTest {
         check("counts rock in the way",
                 Goal.solidBetween(new Flat(), new Pos(0, -1, 0), new Pos(20, -1, 0), 13) == 13
                         && Goal.solidBetween(new Flat(), start, new Pos(20, 0, 0), 13) == 0);
+
+        for (String kind : new String[] {"honey", "slab"}) {
+            g = new Flat();
+            for (int z = -40; z <= 40; z++) g.set(3, 0, z, Grid.Cell.SOLID);
+            for (int z = -40; z <= 40; z++) (kind.equals("honey") ? g.honey : g.slabs).add(new Pos(2, -1, z));
+            r = run(g, start, Goal.block(end), false);
+            check("no jump up from " + kind, !r.complete() || r.path().stream().anyMatch(p -> Math.abs(p.z()) > 40));
+        }
+
+        g = new Flat();
+        g.lava.add(new Pos(3, -1, 0));
+        g.set(3, -1, 0, Grid.Cell.BLOCKED);
+        r = run(g, start, Goal.block(end), false);
+        check("keeps a block away from lava", r.complete() && r.path().stream()
+                .noneMatch(p -> Math.abs(p.x() - 3) <= 1 && Math.abs(p.z()) <= 1));
+
+        g = new Flat();
+        check("floor under a block is safe to mine", Goal.safeBelow(g, new Pos(0, 0, 0)));
+        for (int y = -6; y < -1; y++) g.set(0, y, 0, Grid.Cell.OPEN);
+        check("a long drop under a block is not", !Goal.safeBelow(g, new Pos(0, -1, 0)));
 
         System.exit(failures == 0 ? 0 : 1);
     }

@@ -25,12 +25,16 @@ final class Survival {
     private int alarm, ticks;
     private List<Pos> route = List.of();
     private int step;
+    private Pos refuge, water;
+    private boolean soughtWater;
 
     Survival(Navigator nav) { this.nav = nav; }
 
     void reset() {
         alarm = 0;
         route = List.of();
+        refuge = water = null;
+        soughtWater = false;
         if (mc.player != null) lastHealth = mc.player.getHealth();
     }
 
@@ -40,7 +44,7 @@ final class Survival {
         ticks++;
         boolean hurt = player.getHealth() < lastHealth;
         lastHealth = player.getHealth();
-        boolean burning = player.isInLava() || player.isOnFire();
+        boolean touching = player.isInLava() || grid.hazard(feet) || grid.hazard(feet.down());
         boolean drowning = player.isUnderWater() && player.getAirSupply() < 100;
         if (hurt) alarm = 60;
         else if (alarm > 0) alarm--;
@@ -53,11 +57,16 @@ final class Survival {
                 return true;
             }
         }
-        LivingEntity threat = threat(hurt || alarm > 0);
-        if (burning || drowning) return escape(grid, feet, player.isOnFire() && !player.isInLava());
+        // Lava, fire or drowning, or hurt while beside a cactus or the like: get out, calmly.
+        if (touching || drowning || (alarm > 40 && nearHazard(grid, feet))) return escape(grid, feet);
+        refuge = null;
+        // Only damage that came from a creature counts as being attacked.
+        var source = player.getLastDamageSource();
+        LivingEntity threat = threat(alarm > 0 && source != null && source.getEntity() != null);
         if (threat != null) return confront(grid, feet, threat);
-        // Hurt with nothing in sight: a cactus, magma or the like. Step somewhere clean.
-        if (alarm > 40 && nearHazard(grid, feet)) return escape(grid, feet, false);
+        if (player.isOnFire()) return douse(grid, feet);
+        soughtWater = false;
+        water = null;
         route = List.of();
         return false;
     }
@@ -115,33 +124,46 @@ final class Survival {
         return true;
     }
 
-    /** Head straight for the nearest safe footing; water first when on fire. */
-    private boolean escape(WorldGrid grid, Pos feet, boolean wantWater) {
+    /** Still burning but clear of the fire: walk to water if there is some, otherwise carry on. */
+    private boolean douse(WorldGrid grid, Pos feet) {
+        if (!soughtWater) {
+            soughtWater = true;
+            water = nearest(grid, feet, true);
+            route = List.of();
+        }
+        return water != null && !mc.player.isInWater() && follow(grid, feet, Goal.block(water));
+    }
+
+    /** Pick one safe spot and stick with it until there, so the player doesn't dart about. */
+    private boolean escape(WorldGrid grid, Pos feet) {
+        if (refuge == null || feet.equals(refuge) || !safe(grid, refuge)) refuge = nearest(grid, feet, false);
+        if (refuge != null) steer(refuge, feet);
+        if (mc.player.isInLava() || mc.player.isUnderWater()) nav.press(mc.options.keyJump);
+        return true;
+    }
+
+    private boolean safe(WorldGrid grid, Pos p) {
+        return grid.cell(p) == Cell.OPEN && grid.cell(p.up()) == Cell.OPEN && grid.cell(p.down()) == Cell.SOLID
+                && !nearHazard(grid, p);
+    }
+
+    private Pos nearest(WorldGrid grid, Pos feet, boolean wantWater) {
         Pos best = null;
-        double bestScore = Double.MAX_VALUE;
+        double bestDistance = Double.MAX_VALUE;
         for (int x = -8; x <= 8; x++) {
             for (int y = -3; y <= 8; y++) {
                 for (int z = -8; z <= 8; z++) {
                     Pos p = feet.add(x, y, z);
-                    boolean water = grid.cell(p) == Cell.WATER && grid.cell(p.up()) == Cell.OPEN;
-                    boolean dry = grid.cell(p) == Cell.OPEN && grid.cell(p.up()) == Cell.OPEN
-                            && grid.cell(p.down()) == Cell.SOLID && !nearHazard(grid, p);
-                    if (!water && !dry) continue;
-                    double score = p.distance(feet) - (wantWater && water ? 10 : 0);
-                    if (score < bestScore) {
+                    boolean good = wantWater ? grid.cell(p) == Cell.WATER && grid.cell(p.up()) == Cell.OPEN
+                            : safe(grid, p);
+                    if (good && p.distance(feet) < bestDistance) {
                         best = p;
-                        bestScore = score;
+                        bestDistance = p.distance(feet);
                     }
                 }
             }
         }
-        if (best == null) {
-            nav.press(mc.options.keyJump);
-            return true;
-        }
-        steer(best, feet);
-        nav.press(mc.options.keyJump);
-        return true;
+        return best;
     }
 
     private void steer(Pos to, Pos feet) {
