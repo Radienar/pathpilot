@@ -26,7 +26,7 @@ final class PilotScreen extends Screen {
     @Override
     protected void init() {
         int left = width / 2 - 102;
-        int y = Math.max(8, height / 2 - 112);
+        int y = Math.max(8, height / 2 - 124);
 
         label("PathPilot: " + nav.status(), left, y);
         y += 24;
@@ -80,7 +80,16 @@ final class PilotScreen extends Screen {
             rebuildWidgets();
         });
         y += 24;
-        button("STOP", left, y, 204, () -> {
+        String range = nav.range == 0 ? "loaded only" : nav.range + " chunks";
+        button("Range: " + range, left, y, 126, () -> {
+            int next = 0;
+            for (int i = 0; i < Navigator.RANGES.length; i++) {
+                if (Navigator.RANGES[i] == nav.range) next = (i + 1) % Navigator.RANGES.length;
+            }
+            nav.range = Navigator.RANGES[next];
+            rebuildWidgets();
+        });
+        button("STOP", left + 130, y, 74, () -> {
             nav.stop("Stopped.");
             close();
         });

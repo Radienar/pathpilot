@@ -20,6 +20,14 @@ public interface Goal {
         };
     }
 
+    /** Anywhere near an x/z position, at any height. Used for long-distance travel. */
+    static Goal column(int x, int z, double range) {
+        return new Goal() {
+            public boolean reached(Pos p) { return Math.hypot(p.x() - x, p.z() - z) <= range; }
+            public double estimate(Pos p) { return Math.max(0, Math.hypot(p.x() - x, p.z() - z) - range); }
+        };
+    }
+
     /** True when the player, standing at p, has a clear face of the block t to mine. */
     static boolean canReach(Pos p, Pos t) {
         int dx = Math.abs(t.x() - p.x()), dz = Math.abs(t.z() - p.z()), dy = t.y() - p.y();

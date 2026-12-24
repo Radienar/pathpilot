@@ -80,6 +80,22 @@ public class PathfinderTest {
         r = run(g, start, Goal.block(end), false);
         check("swims when there is no other way", r.complete());
 
+        Spiral spiral = new Spiral();
+        Set<Spiral.Cell> cells = new HashSet<>();
+        int ring = 0;
+        boolean outward = true;
+        for (int i = 0; i < 120; i++) {
+            var c = spiral.next();
+            outward &= c.ring() >= ring;
+            ring = c.ring();
+            cells.add(c);
+        }
+        check("spiral covers an 11x11 square once, outward", outward && cells.size() == 120 && ring == 5);
+
+        r = run(new Flat(), start, Goal.column(5000, 0, 48), false);
+        check("reaches a goal 5000 blocks away",
+                r.complete() && r.path().get(r.path().size() - 1).x() >= 4952);
+
         System.exit(failures == 0 ? 0 : 1);
     }
 }
