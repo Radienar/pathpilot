@@ -29,13 +29,24 @@ final class Supplies {
     /** Items a build needs, which must not be spent on scaffolding. */
     static final Set<String> RESERVED = new java.util.HashSet<>();
 
+    /** Set when the only blocks left to climb with are ones the build also uses. */
+    private static boolean useReserved;
+
     static boolean building(ItemStack stack) {
         if (stack.isEmpty() || !(stack.getItem() instanceof BlockItem)) return false;
         String name = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
-        return !RESERVED.contains(name) && (BUILDING.contains(name) || name.endsWith("_planks"));
+        return (useReserved || !RESERVED.contains(name)) && (BUILDING.contains(name) || name.endsWith("_planks"));
     }
 
     static int countBlocks(LocalPlayer player) {
+        useReserved = false;
+        int spare = count(player);
+        if (spare > 0) return spare;
+        useReserved = true;
+        return count(player);
+    }
+
+    private static int count(LocalPlayer player) {
         int count = 0;
         for (int i = 0; i < 36; i++) {
             ItemStack stack = player.getInventory().getItem(i);

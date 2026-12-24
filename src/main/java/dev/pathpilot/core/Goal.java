@@ -142,6 +142,25 @@ public interface Goal {
         };
     }
 
+    /**
+     * Stand on any of these cells. The estimate counts height to be climbed heavily, so the search
+     * heads upward with a pillar instead of exploring all the flat ground first.
+     */
+    static Goal spots(Collection<Pos> spots) {
+        java.util.Set<Pos> set = java.util.Set.copyOf(spots);
+        return new Goal() {
+            public boolean reached(Pos p) { return set.contains(p); }
+            public double estimate(Pos p) {
+                double best = Double.MAX_VALUE;
+                for (Pos s : set) {
+                    int up = s.y() - p.y();
+                    best = Math.min(best, Math.hypot(s.x() - p.x(), s.z() - p.z()) + (up > 0 ? up * 14 : -up));
+                }
+                return best;
+            }
+        };
+    }
+
     static Goal mine(Collection<Pos> targets) {
         return mine(targets, p -> true);
     }

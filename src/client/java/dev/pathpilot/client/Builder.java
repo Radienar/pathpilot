@@ -45,7 +45,16 @@ final class Builder {
     private record Work(Pos pos, BlockState want, boolean dig) {}
 
     /** Where to click and which way to look so the block comes out right. */
-    private record Click(BlockHitResult hit, float yaw, float pitch, boolean sneak) {}
+    private record Click(BlockPos against, Direction face, Vec3 point, boolean sneak) {}
+
+    /** The placement being worked on; kept until done so the view doesn't flit between blocks. */
+    private Work placing;
+    private Click click;
+    private int onTarget, waited, idle;
+    private final Map<Pos, Integer> failures = new HashMap<>();
+    private final List<Pos> goalWork = new ArrayList<>();
+    private Set<Pos> spots = Set.of();
+    private final java.util.Random random = new java.util.Random();
 
     private final Minecraft mc = Minecraft.getInstance();
     private final Navigator nav;
@@ -59,8 +68,7 @@ final class Builder {
     private final Set<Pos> deferred = new HashSet<>();
     private final Map<Item, Integer> missing = new HashMap<>();
     private List<Work> work = List.of();
-    private int retries, unfinished, nextScan, nextPlace, aiming;
-    private Work current;
+    private int retries, unfinished, nextScan, nextPlace;
 
     Builder(Navigator nav) { this.nav = nav; }
 
@@ -107,8 +115,16 @@ final class Builder {
         deferred.clear();
         missing.clear();
         work = List.of();
-        retries = unfinished = nextScan = nextPlace = aiming = 0;
-        current = null;
+        retries = unfinished = nextScan = nextPlace = 0;
+        failures.clear();
+        forget();
+        // Everything already correct, on every layer, is off limits to route digging.
+        WorldGrid world = new WorldGrid(mc.level);
+        for (int i = 0; i < wanted.length; i++) {
+            if (wanted[i] == null) continue;
+            Pos p = origin.add(i % width, i / (width * length), (i / width) % length);
+            if (matches(world.state(p), wanted[i])) WorldGrid.PLACED.add(p);
+        }
         return unknown > 0 ? unknown + " blocks use unknown types and will be skipped." : null;
     }
 
@@ -136,10 +152,17 @@ final class Builder {
         return (clearing ? "Clearing" : "Building") + " layer " + Math.min(done, height) + "/" + height;
     }
 
+    private void forget() {
+        placing = null;
+        click = null;
+        onTarget = waited = idle = 0;
+        goalWork.clear();
+        spots = Set.of();
+    }
+
     /** Returns true while working from where we stand; false to let the navigator walk. */
     boolean tick(WorldGrid grid, Pos feet) {
-        LocalPlayer player = mc.player;
-        if (mc.level.getGameTime() % 10 == 0 || work.isEmpty() || nextScan-- <= 0) {
+        if (work.isEmpty() || nextScan-- <= 0) {
             work = scan(grid);
             nextScan = 10;
         }
@@ -147,58 +170,117 @@ final class Builder {
             advance();
             return true;
         }
+        if (placing != null) {
+            if (stillNeeded(grid, placing) && placeTick(grid)) return true;
+            placing = null;
+            click = null;
+        }
+
         List<Work> near = new ArrayList<>(work);
         near.sort(Comparator.comparingDouble(w -> w.pos().distance(feet)));
-
         for (Work w : near) {
-            if (deferred.contains(w.pos()) || !stillNeeded(grid, w)) continue;
-            if (w.dig()) {
-                // Don't open a drop under our own feet.
-                if (w.pos().x() == feet.x() && w.pos().z() == feet.z() && w.pos().y() < feet.y()
-                        && !Goal.safeBelow(grid, w.pos())) continue;
-                if (nav.blocking(w.pos()) == null) {
-                    nav.dig(grid, w.pos());
-                    nav.progressed();
-                    return true;
-                }
-            } else if (place(grid, w)) {
+            if (!w.dig() || deferred.contains(w.pos()) || !stillNeeded(grid, w)) continue;
+            // Don't open a drop under our own feet.
+            if (w.pos().x() == feet.x() && w.pos().z() == feet.z() && w.pos().y() < feet.y()
+                    && !Goal.safeBelow(grid, w.pos())) continue;
+            if (nav.blocking(w.pos()) == null) {
+                nav.dig(grid, w.pos());
+                nav.progressed();
+                idle = 0;
                 return true;
             }
         }
+        // Farthest first, as a person would, so new blocks don't hide the ones behind them.
+        for (int i = near.size() - 1; i >= 0; i--) {
+            Work w = near.get(i);
+            if (w.dig() || deferred.contains(w.pos()) || !canStartPlacing(grid, w)) continue;
+            placing = w;
+            click = findClick(mc.player.getEyePosition(), grid, w);
+            if (click == null) {
+                placing = null;
+                continue;
+            }
+            onTarget = waited = 0;
+            goalWork.clear();
+            placeTick(grid);
+            return true;
+        }
+        return travel(grid, feet, near);
+    }
 
-        // Nothing to do from here: walk to where some of the remaining work can be reached.
-        if (nav.needsGoal() || current == null || !stillNeeded(grid, current) || deferred.contains(current.pos())) {
-            List<Goal> goals = new ArrayList<>();
-            current = null;
+    /** Nothing can be done from here: go to a spot from which something really can be. */
+    private boolean travel(WorldGrid grid, Pos feet, List<Work> near) {
+        boolean stale = nav.needsGoal() || goalWork.isEmpty() || work.stream()
+                .noneMatch(w -> goalWork.contains(w.pos()) && !deferred.contains(w.pos()));
+        if (stale) {
+            goalWork.clear();
+            Set<Pos> found = new HashSet<>();
+            int searched = 0;
             for (Work w : near) {
-                if (deferred.contains(w.pos())) continue;
+                if (deferred.contains(w.pos()) || !stillNeeded(grid, w)) continue;
                 if (!w.dig() && missing.containsKey(w.want().getBlock().asItem())) continue;
-                if (current == null) current = w;
-                Pos t = w.pos();
-                goals.add(w.dig() ? Goal.mine(grid, t, p -> true) : Goal.place(t));
-                if (goals.size() >= 24) break;
+                List<Pos> usable = standingSpots(grid, w);
+                if (usable.isEmpty()) {
+                    deferred.add(w.pos()); // nowhere to do it from yet; neighbours may change that
+                } else {
+                    goalWork.add(w.pos());
+                    found.addAll(usable);
+                }
+                if (goalWork.size() >= 4 || ++searched >= 12) break;
             }
-            if (goals.isEmpty()) {
-                giveUpOnRest();
+            if (found.isEmpty()) {
+                if (searched == 0) giveUpOnRest();
                 return true;
             }
-            nav.head(Goal.any(goals));
+            spots = found.stream().sorted(Comparator.comparingDouble(p -> p.distance(feet))).limit(48)
+                    .collect(java.util.stream.Collectors.toSet());
+            idle = 0;
+            nav.head(Goal.spots(spots));
         }
-        if (nav.arrived(feet)) {
-            // In range, but it couldn't be done from here (no support, or no view).
-            if (++aiming > 60) {
-                unreachable();
-                aiming = 0;
-            }
+        if (spots.contains(feet)) {
+            // Settle into the middle of the spot, where it was judged from.
+            nav.nudge(feet);
+            if (++idle > 20) unreachable();
             return true;
         }
         return false;
     }
 
+    /** Cells to stand in (possibly after pillaring there) from which this work can be done. */
+    private List<Pos> standingSpots(WorldGrid grid, Work w) {
+        List<Pos> usable = new ArrayList<>();
+        Pos t = w.pos();
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dz = -3; dz <= 3; dz++) {
+                for (int dy = -3; dy <= 2; dy++) {
+                    Pos p = t.add(dx, dy, dz);
+                    // Never a spot where our own body would fill the target.
+                    if (p.equals(t) || p.up().equals(t)) continue;
+                    if (grid.cell(p) != dev.pathpilot.core.Grid.Cell.OPEN
+                            || grid.cell(p.up()) != dev.pathpilot.core.Grid.Cell.OPEN) continue;
+                    Vec3 eye = new Vec3(p.x() + 0.5, p.y() + 1.62, p.z() + 0.5);
+                    if (w.dig() ? Goal.canSee(grid, p, t) : findClick(eye, grid, w) != null) usable.add(p);
+                }
+            }
+        }
+        return usable;
+    }
+
+    private boolean canStartPlacing(WorldGrid grid, Work w) {
+        LocalPlayer player = mc.player;
+        Item item = w.want().getBlock().asItem();
+        return stillNeeded(grid, w)
+                && !player.getBoundingBox().intersects(new AABB(WorldGrid.toBlock(w.pos())))
+                && (player.onGround() || player.isInWater())
+                && (has(item) || player.hasInfiniteMaterials())
+                && player.getEyePosition().distanceTo(Vec3.atCenterOf(WorldGrid.toBlock(w.pos()))) < 5.5;
+    }
+
     private void advance() {
         deferred.clear();
+        failures.clear();
         retries = 0;
-        current = null;
+        forget();
         if (clearing ? --layer >= 0 : ++layer < height) return;
         // One more sweep from the start, to tidy scaffolding and catch anything knocked off.
         if (finalPass++ == 0) {
@@ -210,14 +292,12 @@ final class Builder {
         nav.stop((clearing ? "Area cleared." : "Build finished.") + left);
     }
 
-    /** The navigator couldn't get to the current work: set it and its neighbours aside. */
+    /** The navigator couldn't get to the chosen work: set it aside for now. */
     void unreachable() {
-        if (current == null) return;
-        Pos at = current.pos();
-        for (Work w : work) {
-            if (w.pos().distance(at) <= 1.5) deferred.add(w.pos());
-        }
-        current = null;
+        deferred.addAll(goalWork);
+        goalWork.clear();
+        spots = Set.of();
+        idle = 0;
     }
 
     private void giveUpOnRest() {
@@ -232,6 +312,10 @@ final class Builder {
         if (retries++ < 1) {
             deferred.clear();
             return;
+        }
+        if (!deferred.isEmpty()) {
+            nav.tell("Skipping " + deferred.size() + " blocks on this layer that I can't place from anywhere."
+                    + " Scaffolding needs dirt or cobblestone.");
         }
         unfinished += deferred.size();
         work = List.of();
@@ -298,51 +382,59 @@ final class Builder {
         return false;
     }
 
-    /** Try to place one block from where we stand. True if working on it. */
-    private boolean place(WorldGrid grid, Work w) {
-        LocalPlayer player = mc.player;
-        Item item = w.want().getBlock().asItem();
-        BlockPos target = WorldGrid.toBlock(w.pos());
-        if (player.getBoundingBox().intersects(new AABB(target))) return false;
-        if (!player.onGround() && !player.isInWater()) return false;
-        if (w.pos().distance(new Pos(player.getBlockX(), player.getBlockY() + 1, player.getBlockZ())) > 5) return false;
-        if (!has(item) && !player.hasInfiniteMaterials()) return false;
-        if (ticks() < nextPlace) return true;
+    private void failed(Pos p) {
+        if (failures.merge(p, 1, Integer::sum) >= 3) deferred.add(p);
+        placing = null;
+        click = null;
+    }
 
-        Click click = findClick(grid, w, new ItemStack(item));
-        if (click == null) return false;
+    /** Turn to the chosen face and click it once the crosshair is genuinely on it. */
+    private boolean placeTick(WorldGrid grid) {
+        LocalPlayer player = mc.player;
+        Work w = placing;
+        Item item = w.want().getBlock().asItem();
+        if (player.getBoundingBox().intersects(new AABB(WorldGrid.toBlock(w.pos())))
+                || (!has(item) && !player.hasInfiniteMaterials())) {
+            return false;
+        }
         if (!player.getMainHandItem().is(item)) {
             if (!Supplies.hold(mc, s -> s.is(item))) {
-                if (player.hasInfiniteMaterials()) {
-                    int slot = player.getInventory().getSelectedSlot();
-                    mc.gameMode.handleCreativeModeItemAdd(new ItemStack(item, 64), 36 + slot);
-                    player.getInventory().setItem(slot, new ItemStack(item, 64));
-                }
+                int slot = player.getInventory().getSelectedSlot();
+                mc.gameMode.handleCreativeModeItemAdd(new ItemStack(item, 64), 36 + slot);
+                player.getInventory().setItem(slot, new ItemStack(item, 64));
             }
             return true;
         }
         nav.progressed();
-        nav.camera.look(click.yaw(), click.pitch());
+        idle = 0;
+        nav.lookAt(click.point());
         if (click.sneak()) nav.press(mc.options.keyShift);
-        boolean aimed = Math.abs(net.minecraft.util.Mth.wrapDegrees(click.yaw() - player.getYRot())) < 3
-                && Math.abs(click.pitch() - player.getXRot()) < 4 && (!click.sneak() || player.isShiftKeyDown());
-        if (!aimed) {
-            if (++aiming > 40) {
-                deferred.add(w.pos());
-                aiming = 0;
-            }
+        if (++waited > 40) {
+            failed(w.pos());
             return true;
         }
-        aiming = 0;
-        // Check once more with the view we really have before committing.
-        BlockState result = predict(new ItemStack(item), click.hit(), player.getYRot(), player.getXRot());
-        if (result == null || !acceptable(result, grid.state(w.pos()), w.want())) {
-            deferred.add(w.pos());
+        if (!(mc.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK
+                || !hit.getBlockPos().equals(click.against()) || hit.getDirection() != click.face()
+                || (click.sneak() && !player.isShiftKeyDown())) {
+            onTarget = 0;
             return true;
         }
-        mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, click.hit());
+        // The server knows our view from the previous tick, so hold still on the face briefly.
+        if (++onTarget < 3 || ticks() < nextPlace) return true;
+        BlockState have = grid.state(w.pos());
+        BlockState result = predict(new ItemStack(item), hit, player.getYRot(), player.getXRot());
+        if (result == null || !acceptable(result, have, w.want())) {
+            failed(w.pos());
+            return true;
+        }
+        mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
         player.swing(InteractionHand.MAIN_HAND);
-        nextPlace = ticks() + 5;
+        nextPlace = ticks() + 4 + random.nextInt(2);
+        // If it comes out wrong anyway, the next scan removes it; don't try forever.
+        if (failures.merge(w.pos(), 1, Integer::sum) > 4) deferred.add(w.pos());
+        placing = null;
+        click = null;
+        nextScan = 2;
         return true;
     }
 
@@ -374,48 +466,47 @@ final class Builder {
         }
     }
 
-    /** Search the faces around the target for a visible click that yields the wanted block. */
-    private Click findClick(WorldGrid grid, Work w, ItemStack stack) {
+    /**
+     * A face that can honestly be clicked from this eye position: turned toward the eye, within reach,
+     * first thing the line of sight meets, and giving the wanted block for that viewing angle.
+     */
+    private Click findClick(Vec3 eye, WorldGrid grid, Work w) {
         LocalPlayer player = mc.player;
-        Vec3 eye = player.getEyePosition();
         BlockPos target = WorldGrid.toBlock(w.pos());
         BlockState have = grid.state(w.pos());
-        List<BlockHitResult> hits = new ArrayList<>();
-        if (addsSecondSlab(have, w.want())) {
-            Direction face = value(have, "type").equals("bottom") ? Direction.UP : Direction.DOWN;
-            hits.add(new BlockHitResult(new Vec3(target.getX() + 0.5, target.getY() + 0.5, target.getZ() + 0.5),
-                    face, target, false));
-        } else {
-            for (Direction side : Direction.values()) {
-                BlockPos against = target.relative(side);
-                BlockState support = mc.level.getBlockState(against);
-                if (support.canBeReplaced() || support.getShape(mc.level, against).isEmpty()) continue;
-                Direction face = side.getOpposite();
-                // Upper and lower halves of side faces matter for slabs and stairs.
-                for (double up : face.getAxis().isHorizontal() ? new double[] {0.25, 0.75} : new double[] {0.5}) {
-                    Vec3 point = new Vec3(against.getX() + 0.5 + face.getStepX() * 0.5,
-                            against.getY() + (face.getAxis().isHorizontal() ? up : 0.5 + face.getStepY() * 0.5),
-                            against.getZ() + 0.5 + face.getStepZ() * 0.5);
-                    hits.add(new BlockHitResult(point, face, against, false));
-                }
-            }
-        }
-        for (BlockHitResult hit : hits) {
-            Vec3 point = hit.getLocation();
-            if (eye.distanceTo(point) > player.blockInteractionRange() - 0.3) continue;
-            BlockHitResult seen = mc.level.clip(new ClipContext(eye, point.add(
-                    -hit.getDirection().getStepX() * 0.02, -hit.getDirection().getStepY() * 0.02,
-                    -hit.getDirection().getStepZ() * 0.02), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
-            if (seen.getType() == HitResult.Type.BLOCK && !seen.getBlockPos().equals(hit.getBlockPos())) continue;
-            float yaw = Navigator.yawTo(point.x - eye.x, point.z - eye.z);
-            float pitch = (float) -Math.toDegrees(Math.atan2(point.y - eye.y,
-                    Math.hypot(point.x - eye.x, point.z - eye.z)));
-            boolean sneak = mc.level.getBlockState(hit.getBlockPos()).hasBlockEntity()
-                    || mc.level.getBlockState(hit.getBlockPos()).getBlock() == Blocks.CRAFTING_TABLE;
-            // Looking at the face first, then the four compass directions for blocks that turn with us.
-            for (float turn : new float[] {yaw, 0, 90, 180, -90}) {
-                BlockState result = predict(stack, hit, turn, pitch);
-                if (result != null && acceptable(result, have, w.want())) return new Click(hit, turn, pitch, sneak);
+        ItemStack stack = new ItemStack(w.want().getBlock().asItem());
+        boolean slab = addsSecondSlab(have, w.want());
+        for (Direction side : Direction.values()) {
+            BlockPos against = slab ? target : target.relative(side);
+            Direction face = slab ? (value(have, "type").equals("bottom") ? Direction.UP : Direction.DOWN)
+                    : side.getOpposite();
+            BlockState support = mc.level.getBlockState(against);
+            if (!slab && (support.canBeReplaced() || support.getShape(mc.level, against).isEmpty())) continue;
+            boolean upright = face.getAxis().isHorizontal();
+            for (double height : upright ? new double[] {0.3, 0.7} : new double[] {0.5}) {
+                // Not the exact middle every time, but the same for the same block.
+                int hash = (target.hashCode() * 31 + face.ordinal()) * 0x9E3779B1;
+                double a = ((hash >>> 8 & 255) / 255.0 - 0.5) * 0.3, b = ((hash >>> 20 & 255) / 255.0 - 0.5) * 0.3;
+                Vec3 point = new Vec3(
+                        against.getX() + 0.5 + face.getStepX() * 0.5 + (face.getStepX() == 0 ? a : 0),
+                        against.getY() + (upright ? height : 0.5 + face.getStepY() * 0.5),
+                        against.getZ() + 0.5 + face.getStepZ() * 0.5 + (face.getStepZ() == 0 ? (upright ? a : b) : 0));
+                if (slab) point = new Vec3(point.x, target.getY() + 0.5, point.z);
+                Vec3 toEye = eye.subtract(point);
+                double facing = toEye.x * face.getStepX() + toEye.y * face.getStepY() + toEye.z * face.getStepZ();
+                if (facing <= 0.05 || eye.distanceTo(point) > player.blockInteractionRange() - 0.5) continue;
+                BlockHitResult seen = mc.level.clip(new ClipContext(eye, point.add(-face.getStepX() * 0.02,
+                        -face.getStepY() * 0.02, -face.getStepZ() * 0.02), ClipContext.Block.OUTLINE,
+                        ClipContext.Fluid.NONE, player));
+                if (seen.getType() != HitResult.Type.BLOCK || !seen.getBlockPos().equals(against)
+                        || seen.getDirection() != face) continue;
+                float yaw = Navigator.yawTo(point.x - eye.x, point.z - eye.z);
+                float pitch = (float) -Math.toDegrees(Math.atan2(point.y - eye.y,
+                        Math.hypot(point.x - eye.x, point.z - eye.z)));
+                BlockState result = predict(stack, seen, yaw, pitch);
+                if (result == null || !acceptable(result, have, w.want())) continue;
+                boolean sneak = support.hasBlockEntity() || support.getBlock() == Blocks.CRAFTING_TABLE;
+                return new Click(against, face, seen.getLocation(), sneak);
             }
         }
         return null;

@@ -147,6 +147,8 @@ final class Navigator {
 
     void progressed() { lastProgress = ticks; }
 
+    void tell(String text) { say(text); }
+
     void follow() {
         reset();
         Player nearest = mc.level.players().stream()
@@ -322,7 +324,7 @@ final class Navigator {
     }
 
     /** Step the last bit of the way onto an item lying in our own cell. */
-    private void nudge(Pos at) {
+    void nudge(Pos at) {
         double dx = at.x() + 0.5 - mc.player.getX(), dz = at.z() + 0.5 - mc.player.getZ();
         if (Math.hypot(dx, dz) < 0.25) return;
         camera.look(yawTo(dx, dz), 30);
@@ -404,10 +406,24 @@ final class Navigator {
         bestGoalEstimate = Double.MAX_VALUE;
     }
 
+    /** In creative, put some dirt in a free hotbar slot to climb with. */
+    private void giveScaffolding() {
+        for (int slot = 0; slot < 9; slot++) {
+            if (!mc.player.getInventory().getItem(slot).isEmpty()) continue;
+            var dirt = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIRT, 64);
+            mc.gameMode.handleCreativeModeItemAdd(dirt, 36 + slot);
+            mc.player.getInventory().setItem(slot, dirt.copy());
+            return;
+        }
+    }
+
     private boolean plan(WorldGrid grid, Pos feet) {
         // Wait until landed so the path starts from a real standing position.
         if (!mc.player.onGround() && !mc.player.isInWater()) return false;
         int blocks = allowBuilding ? Supplies.countBlocks(mc.player) : 0;
+        if (blocks == 0 && allowBuilding && task == Task.BUILD && mc.player.hasInfiniteMaterials()) {
+            giveScaffolding();
+        }
         boolean noDiving = task == Task.MINE && !mc.player.isUnderWater();
         var result = new Pathfinder(grid, mayDig(), blocks, noDiving).prefer(previousRoute)
                 .find(feet, goal, 30000, 40);
@@ -439,6 +455,7 @@ final class Navigator {
                 }
                 bestGoalEstimate = Double.MAX_VALUE;
             } else if (task == Task.BUILD) {
+                release();
                 builder.unreachable();
                 goal = null;
                 path = List.of();
@@ -1033,7 +1050,7 @@ final class Navigator {
             return;
         }
         mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
-        WorldGrid.PLACED.add(new Pos(to.x(), to.y() - 1, to.z()));
+        if (task != Task.BUILD) WorldGrid.PLACED.add(new Pos(to.x(), to.y() - 1, to.z()));
         player.swing(InteractionHand.MAIN_HAND);
         nextPlace = ticks + 4;
     }

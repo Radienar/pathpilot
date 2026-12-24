@@ -268,6 +268,9 @@ public class PathfinderTest {
                 !Goal.place(start).reached(start) && !Goal.place(start).reached(new Pos(0, -1, 0))
                         && Goal.place(start).reached(new Pos(2, 0, 0)));
 
+        r = new Pathfinder(new Flat(), true, 64, false).find(start, Goal.spots(List.of(new Pos(3, 12, 0))), 30000, 2000);
+        check("pillars high up to a standing spot", r.complete());
+
         System.exit(failures == 0 ? 0 : 1);
     }
 }
