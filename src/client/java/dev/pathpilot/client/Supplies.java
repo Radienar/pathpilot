@@ -26,10 +26,13 @@ final class Supplies {
                 && !NOT_FOOD.contains(BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath());
     }
 
+    /** Items a build needs, which must not be spent on scaffolding. */
+    static final Set<String> RESERVED = new java.util.HashSet<>();
+
     static boolean building(ItemStack stack) {
         if (stack.isEmpty() || !(stack.getItem() instanceof BlockItem)) return false;
         String name = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
-        return BUILDING.contains(name) || name.endsWith("_planks");
+        return !RESERVED.contains(name) && (BUILDING.contains(name) || name.endsWith("_planks"));
     }
 
     static int countBlocks(LocalPlayer player) {

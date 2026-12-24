@@ -132,6 +132,16 @@ public interface Goal {
         };
     }
 
+    /** Stand within reach of a cell to put a block there, without standing in it. */
+    static Goal place(Pos target) {
+        return new Goal() {
+            public boolean reached(Pos p) {
+                return !p.equals(target) && !p.up().equals(target) && p.up().distance(target) <= 3.8;
+            }
+            public double estimate(Pos p) { return Math.max(0, p.up().distance(target) - 3.8); }
+        };
+    }
+
     static Goal mine(Collection<Pos> targets) {
         return mine(targets, p -> true);
     }

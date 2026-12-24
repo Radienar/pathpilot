@@ -43,6 +43,14 @@ It prefers ores with little rock in the way, and looks for caves before travelli
 While mining, every matching block within 64 blocks is boxed, coloured by vein, with a line to each vein.
 The current target is red. Only targets within 64 blocks are chased; farther ones wait until exploring gets close.
 
+## Building
+Open the menu and choose the Build tab. Put .litematic, .schem or vanilla structure .nbt files in
+`.minecraft/schematics`. The lowest corner goes at the coordinates shown; files are not rotated or mirrored.
+It builds bottom-up, using items from your inventory (creative mode supplies them).
+"Clear air inside" (off by default) also removes blocks where the schematic has air.
+To mine out an area, set corners A and B on the blocks you're looking at, then "Mine out A to B".
+Not handled: fluids, block entity contents, entities, legacy .schematic files, and containers are never broken.
+
 ## Range
 The game only sends your client the chunks within render distance (32 at most). PathPilot searches all of those,
 then walks a widening square spiral and keeps searching, out to the range set in the menu (default 500 chunks).
@@ -50,7 +58,7 @@ Covering that whole area takes many hours. Travel to typed coordinates works at 
 Digging is on by default. With it off, only ores with an exposed side are targeted, though buried ones are still marked.
 
 ## Not included (Baritone has these)
-building schematics, farming, elytra flight, parkour jumps, long-range cached maps,
+farming, elytra flight, parkour jumps, long-range cached maps,
 and opening doors. It can also find blocks you couldn't see, because it reads all loaded chunks.
 
 Many servers ban automation and x-ray style searching. Use it in singleplayer or where it's allowed.

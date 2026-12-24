@@ -248,6 +248,26 @@ public class PathfinderTest {
         r = new Pathfinder(noPlace, false, 16, false).find(start, Goal.block(new Pos(0, 4, 0)), 5000, 2000);
         check("stops asking to place where placing failed", !r.complete());
 
+        check("reads variable-length block data",
+                Arrays.equals(Schematic.varints(new byte[] {1, (byte) 0x80, 1, 5}, 3), new int[] {1, 128, 5}));
+        int[] values = new int[40];
+        long[] words = new long[4];
+        for (int i = 0; i < 40; i++) {
+            values[i] = (i * 7) % 20;
+            int bit = i * 5, word = bit / 64, offset = bit % 64;
+            words[word] |= (long) values[i] << offset;
+            if (offset + 5 > 64) words[word + 1] |= (long) values[i] >>> (64 - offset);
+        }
+        check("reads packed block data across longs", Arrays.equals(Schematic.packed(words, 20, 40), values));
+        Schematic s = new Schematic(2, 2, 2);
+        s.set(1, 1, 1, "minecraft:stone");
+        s.set(0, 0, 0, "minecraft:air");
+        check("schematic keeps blocks and drops air",
+                "minecraft:stone".equals(s.get(1, 1, 1)) && s.get(0, 0, 0) == null);
+        check("placing goal keeps out of the target cell",
+                !Goal.place(start).reached(start) && !Goal.place(start).reached(new Pos(0, -1, 0))
+                        && Goal.place(start).reached(new Pos(2, 0, 0)));
+
         System.exit(failures == 0 ? 0 : 1);
     }
 }

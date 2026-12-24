@@ -38,7 +38,7 @@ import org.slf4j.LoggerFactory;
 
 /** Runs one task at a time and turns paths into key presses. */
 final class Navigator {
-    private enum Task { IDLE, GOTO, MINE, FOLLOW }
+    private enum Task { IDLE, GOTO, MINE, FOLLOW, BUILD }
 
     /** How far mining will travel from where it started, in chunks. 0 means don't travel. */
     static final int[] RANGES = {0, 100, 500, 1000, 2000};
@@ -68,6 +68,11 @@ final class Navigator {
     private String pickaxe;
     private float throwYaw;
     Pos home;
+    final Builder builder = new Builder(this);
+    /** Choices made on the Build tab, kept while the game runs. */
+    Pos buildOrigin, cornerA, cornerB;
+    int buildFile;
+    boolean clearAir;
 
     private Task task = Task.IDLE;
     private Goal goal;
@@ -102,6 +107,7 @@ final class Navigator {
             case MINE -> (mineTarget == null && waypoint != null ? "Exploring for " : "Mining ")
                     + BuiltInRegistries.BLOCK.getKey(mineBlock).getPath();
             case FOLLOW -> "Following " + followed.getName().getString();
+            case BUILD -> builder.status();
         };
     }
 
@@ -119,6 +125,27 @@ final class Navigator {
                 mc.player.blockPosition().getZ());
         spiral = new Spiral();
     }
+
+    void build(dev.pathpilot.core.Schematic schematic, Pos origin, boolean clear, boolean clearingOnly) {
+        reset();
+        String warning = builder.start(schematic, origin, clear, clearingOnly);
+        task = Task.BUILD;
+        if (warning != null) say(warning);
+    }
+
+    /** Used by the builder to steer the shared route following. */
+    void head(Goal target) {
+        goal = target;
+        path = List.of();
+        replans = 0;
+        bestGoalEstimate = Double.MAX_VALUE;
+    }
+
+    boolean needsGoal() { return goal == null; }
+
+    boolean arrived(Pos feet) { return goal != null && goal.reached(feet); }
+
+    void progressed() { lastProgress = ticks; }
 
     void follow() {
         reset();
@@ -177,6 +204,7 @@ final class Navigator {
         WorldGrid.PLACED.clear();
         WorldGrid.JUNK.clear();
         WorldGrid.UNPLACEABLE.clear();
+        Supplies.RESERVED.clear();
         lastProgress = 0;
         errors = 0;
     }
@@ -223,6 +251,11 @@ final class Navigator {
         if (player.isUnderWater()) surfacing = 5;
         else if (surfacing > 0) surfacing--;
         drawOres();
+        if (task == Task.BUILD) {
+            try (var scope = mc.collectPerTickGizmos()) {
+                builder.draw();
+            }
+        }
 
         WorldGrid grid = new WorldGrid(mc.level);
         Pos feet = new Pos((int) Math.floor(player.getX()), (int) Math.floor(player.getY() + 0.5),
@@ -249,9 +282,10 @@ final class Navigator {
         }
         if (craftTick(grid, feet)) return;
         if (autoEat && eat(player)) return;
-        if (dropJunk && junkTick(player)) return;
+        if (dropJunk && task != Task.BUILD && junkTick(player)) return;
 
         if (task == Task.MINE && mineTick(grid, feet)) return;
+        if (task == Task.BUILD && builder.tick(grid, feet)) return;
 
         if (task == Task.FOLLOW) {
             if (followed.isRemoved()) {
@@ -403,6 +437,11 @@ final class Navigator {
                         say("Having trouble exploring from here; still trying.");
                     }
                 }
+                bestGoalEstimate = Double.MAX_VALUE;
+            } else if (task == Task.BUILD) {
+                builder.unreachable();
+                goal = null;
+                path = List.of();
                 bestGoalEstimate = Double.MAX_VALUE;
             } else if (task == Task.GOTO) {
                 stop("Can't find a way there" + (allowDigging ? "." : ". Try turning digging on."));
@@ -862,7 +901,7 @@ final class Navigator {
     }
 
     /** Null if the block is in reach and in sight, otherwise what is in front (or itself if too far). */
-    private Pos blocking(Pos p) {
+    Pos blocking(Pos p) {
         Vec3 eye = mc.player.getEyePosition(), point = aimPoint(p);
         if (eye.distanceTo(point) > mc.player.blockInteractionRange() - 0.2) return p;
         BlockHitResult hit = mc.level.clip(new ClipContext(eye, point, ClipContext.Block.OUTLINE,

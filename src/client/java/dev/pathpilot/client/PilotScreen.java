@@ -14,12 +14,14 @@ import net.minecraft.world.phys.HitResult;
 /** The control menu. Everything is done with buttons; no commands. */
 final class PilotScreen extends Screen {
     private final Navigator nav;
+    private final HitResult hit;
     private final BlockPos looking;
     private final EditBox[] coords = new EditBox[3];
 
     PilotScreen(Navigator nav, HitResult hit) {
         super(Component.literal("PathPilot"));
         this.nav = nav;
+        this.hit = hit;
         this.looking = hit instanceof BlockHitResult b && hit.getType() == HitResult.Type.BLOCK ? b.getBlockPos() : null;
     }
 
@@ -28,7 +30,8 @@ final class PilotScreen extends Screen {
         int left = width / 2 - 102;
         int y = Math.max(2, height / 2 - 121);
 
-        label("PathPilot: " + nav.status(), left, y);
+        button("Navigate", left, y, 100, () -> {}).active = false;
+        button("Build", left + 104, y, 100, () -> minecraft.setScreen(new BuildScreen(nav, hit)));
         y += 20;
 
         BlockPos here = minecraft.player.blockPosition();
@@ -120,10 +123,6 @@ final class PilotScreen extends Screen {
                 if (!box.getValue().trim().matches("-?\\d{1,8}")) box.setValue("");
             }
         }
-    }
-
-    private void label(String text, int x, int y) {
-        button(text, x, y, 204, () -> {}).active = false;
     }
 
     private Button button(String text, int x, int y, int w, Runnable action) {
