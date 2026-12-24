@@ -1,0 +1,41 @@
+package dev.pathpilot.core;
+
+import java.util.Collection;
+import java.util.List;
+
+public interface Goal {
+    boolean reached(Pos p);
+
+    /** Estimated remaining cost. */
+    double estimate(Pos p);
+
+    static Goal block(Pos target) {
+        return near(target, 0);
+    }
+
+    static Goal near(Pos target, double range) {
+        return new Goal() {
+            public boolean reached(Pos p) { return p.distance(target) <= range; }
+            public double estimate(Pos p) { return Math.max(0, p.distance(target) - range); }
+        };
+    }
+
+    /** True when the player, standing at p, has a clear face of the block t to mine. */
+    static boolean canReach(Pos p, Pos t) {
+        int dx = Math.abs(t.x() - p.x()), dz = Math.abs(t.z() - p.z()), dy = t.y() - p.y();
+        if (dx + dz == 1) return dy == 0 || dy == 1;
+        return dx + dz == 0 && (dy == -1 || dy == 2);
+    }
+
+    static Goal mine(Collection<Pos> targets) {
+        List<Pos> copy = List.copyOf(targets);
+        return new Goal() {
+            public boolean reached(Pos p) { return copy.stream().anyMatch(t -> canReach(p, t)); }
+            public double estimate(Pos p) {
+                double best = Double.MAX_VALUE;
+                for (Pos t : copy) best = Math.min(best, p.distance(t) - 1);
+                return Math.max(0, best);
+            }
+        };
+    }
+}

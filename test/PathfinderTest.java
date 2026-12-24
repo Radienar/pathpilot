@@ -1,0 +1,74 @@
+import dev.pathpilot.core.*;
+import java.util.*;
+
+public class PathfinderTest {
+    static class Flat implements Grid {
+        final Map<Pos, Cell> blocks = new HashMap<>();
+        public Cell cell(Pos p) { return blocks.getOrDefault(p, p.y() < 0 ? Cell.SOLID : Cell.OPEN); }
+        public double breakCost(Pos p) { return p.y() < -5 ? Double.POSITIVE_INFINITY : 4; }
+        void set(int x, int y, int z, Cell c) { blocks.put(new Pos(x, y, z), c); }
+    }
+
+    static int failures;
+
+    static void check(String name, boolean ok) {
+        System.out.println((ok ? "PASS " : "FAIL ") + name);
+        if (!ok) failures++;
+    }
+
+    static Pathfinder.Result run(Grid g, Pos from, Goal to, boolean dig) {
+        return new Pathfinder(g, dig).find(from, to, 20000, 2000);
+    }
+
+    public static void main(String[] args) {
+        Pos start = new Pos(0, 0, 0), end = new Pos(6, 0, 0);
+
+        Flat g = new Flat();
+        var r = run(g, start, Goal.block(end), false);
+        check("straight line", r.complete() && r.path().size() == 7);
+
+        for (int z = -3; z <= 3; z++) for (int y = 0; y < 3; y++) g.set(3, y, z, Grid.Cell.SOLID);
+        r = run(g, start, Goal.block(end), false);
+        check("walks around wall", r.complete() && r.path().stream().anyMatch(p -> Math.abs(p.z()) >= 4));
+        r = run(g, start, Goal.block(end), true);
+        check("path valid when digging allowed", r.complete());
+
+        g = new Flat();
+        for (int z = -30; z <= 30; z++) g.set(3, 0, z, Grid.Cell.SOLID);
+        r = run(g, start, Goal.block(end), false);
+        check("jumps over step", r.complete() && r.path().stream().anyMatch(p -> p.y() == 1));
+
+        g = new Flat();
+        for (int z = -30; z <= 30; z++) g.set(3, -1, z, Grid.Cell.BLOCKED);
+        r = run(g, start, Goal.block(end), false);
+        check("goes round lava, never over it", r.path().stream().noneMatch(p -> p.x() == 3 && Math.abs(p.z()) <= 30));
+
+        g = new Flat();
+        for (int x = -3; x <= 3; x++) for (int z = -3; z <= 3; z++)
+            if (Math.max(Math.abs(x), Math.abs(z)) == 3) g.set(x, -1, z, Grid.Cell.BLOCKED);
+        r = run(g, start, Goal.block(end), false);
+        check("stays put inside lava ring", !r.complete()
+                && r.path().stream().allMatch(p -> Math.abs(p.x()) < 3 && Math.abs(p.z()) < 3));
+
+        g = new Flat();
+        for (int y = 0; y < 3; y++) g.set(0, y, 0, Grid.Cell.SOLID);
+        r = run(g, new Pos(0, 3, 0), Goal.block(end), false);
+        check("drops at most 3", r.complete());
+
+        g = new Flat();
+        for (int y = 0; y < 6; y++) g.set(0, y, 0, Grid.Cell.SOLID);
+        r = run(g, new Pos(0, 6, 0), Goal.block(end), false);
+        check("refuses long fall", !r.complete());
+
+        g = new Flat();
+        g.set(5, 0, 0, Grid.Cell.SOLID);
+        r = run(g, start, Goal.mine(List.of(new Pos(5, 0, 0))), false);
+        check("stops beside mine target", r.complete()
+                && Goal.canReach(r.path().get(r.path().size() - 1), new Pos(5, 0, 0)));
+
+        r = run(new Flat(), start, Goal.block(new Pos(2, -3, 0)), true);
+        check("digs down to target", r.complete());
+
+        System.exit(failures == 0 ? 0 : 1);
+    }
+}

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "pathpilot",
+  "version": "${version}",
+  "name": "PathPilot",
+  "description": "Menu-driven pathfinding and auto-mining. No commands.",
+  "environment": "client",
+  "entrypoints": { "client": ["dev.pathpilot.client.PathPilotClient"] },
+  "depends": { "fabricloader": ">=0.20.1", "minecraft": "~26.4", "java": ">=25", "fabric-api": "*" }
+}
