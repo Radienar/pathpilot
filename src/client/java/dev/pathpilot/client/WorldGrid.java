@@ -23,7 +23,7 @@ final class WorldGrid implements Grid {
     BlockState state(Pos p) { return level.getBlockState(toBlock(p)); }
 
     private boolean loaded(Pos p) {
-        return p.y() >= level.getMinY() && p.y() <= level.getMaxY() && level.hasChunk(p.x() >> 4, p.z() >> 4);
+        return p.y() >= level.getMinBuildHeight() && p.y() < level.getMaxBuildHeight() && level.hasChunk(p.x() >> 4, p.z() >> 4);
     }
 
     @Override

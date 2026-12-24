@@ -99,7 +99,7 @@ final class Navigator {
     }
 
     private void say(String text) {
-        if (mc.player != null) mc.player.sendSystemMessage(Component.literal("[PathPilot] " + text));
+        if (mc.player != null) mc.player.displayClientMessage(Component.literal("[PathPilot] " + text), false);
     }
 
     void tick() {
@@ -109,7 +109,7 @@ final class Navigator {
             stop(null);
             return;
         }
-        if (mc.gui.screen() != null) {
+        if (mc.screen != null) {
             release();
             return;
         }
@@ -314,7 +314,7 @@ final class Navigator {
     private void dig(WorldGrid grid, Pos p) {
         LocalPlayer player = mc.player;
         var state = grid.state(p);
-        int slot = player.getInventory().getSelectedSlot();
+        int slot = player.getInventory().selected;
         float speed = player.getInventory().getItem(slot).getDestroySpeed(state);
         for (int i = 0; i < 9; i++) {
             float s = player.getInventory().getItem(i).getDestroySpeed(state);
@@ -323,7 +323,7 @@ final class Navigator {
                 speed = s;
             }
         }
-        player.getInventory().setSelectedSlot(slot);
+        player.getInventory().selected = slot;
 
         double dx = p.x() + 0.5 - player.getX(), dy = p.y() + 0.5 - player.getEyeY(), dz = p.z() + 0.5 - player.getZ();
         player.setYRot((float) (Math.toDegrees(Math.atan2(dz, dx)) - 90));
