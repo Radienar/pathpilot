@@ -32,6 +32,13 @@ If hurt, it escapes fire, lava and water, fights with a sword or axe if you have
 and otherwise runs. Then it resumes. It can still die, so watch it.
 It prefers ores with little rock in the way, and looks for caves before travelling on.
 
+## Tools, drops and junk
+- If your pickaxe breaks while mining, it crafts the same kind if you carry the materials (diamond in place of
+  netherite). It uses a nearby crafting table or makes and places one.
+- It fetches drops from blocks it mined before going on.
+- Drop junk throws away only: gravel, sand, flint, calcite, clay, mud, soul sand/soil, dripstone, smooth basalt,
+  amethyst blocks, sculk, odd dirt types, moss, rotten flesh, poisonous potatoes, spider eyes and seeds.
+
 ## Range
 The game only sends your client the chunks within render distance (32 at most). PathPilot searches all of those,
 then walks a widening square spiral and keeps searching, out to the range set in the menu (default 500 chunks).

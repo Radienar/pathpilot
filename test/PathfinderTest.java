@@ -8,6 +8,8 @@ public class PathfinderTest {
         public boolean canJumpFrom(Pos p) { return !honey.contains(p); }
         public double surface(Pos p) { return slabs.contains(p) ? 0.5 : 1; }
         public boolean hazard(Pos p) { return lava.contains(p); }
+        final Set<Pos> junk = new HashSet<>();
+        public boolean avoid(Pos p) { return junk.contains(p); }
         public Cell cell(Pos p) { return blocks.getOrDefault(p, p.y() < 0 ? Cell.SOLID : Cell.OPEN); }
         public double breakCost(Pos p) { return p.y() < -5 ? Double.POSITIVE_INFINITY : 4; }
         void set(int x, int y, int z, Cell c) { blocks.put(new Pos(x, y, z), c); }
@@ -156,6 +158,17 @@ public class PathfinderTest {
         check("floor under a block is safe to mine", Goal.safeBelow(g, new Pos(0, 0, 0)));
         for (int y = -6; y < -1; y++) g.set(0, y, 0, Grid.Cell.OPEN);
         check("a long drop under a block is not", !Goal.safeBelow(g, new Pos(0, -1, 0)));
+
+        g = new Flat();
+        for (int z = -12; z <= 12; z++) for (int y = 0; y < 2; y++) g.set(3, y, z, Grid.Cell.SOLID);
+        r = new Pathfinder(g, false, 16, false).find(start, Goal.block(end), 30000, 2000);
+        check("builds over a long wall instead of going round",
+                r.complete() && r.path().stream().allMatch(p -> Math.abs(p.z()) <= 1));
+
+        g = new Flat();
+        g.junk.add(new Pos(3, 0, 0));
+        r = run(g, start, Goal.block(end), false);
+        check("walks round dropped junk", r.complete() && !r.path().contains(new Pos(3, 0, 0)));
 
         System.exit(failures == 0 ? 0 : 1);
     }

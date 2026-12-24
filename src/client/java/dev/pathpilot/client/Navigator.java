@@ -52,13 +52,18 @@ final class Navigator {
     private boolean defending;
     private Pos cave;
     private final List<Pos> visitedCaves = new ArrayList<>();
-    private int caveFails, pause;
+    private int caveFails, pause, junkTurn;
+    boolean dropJunk = true;
+    private final Crafter crafter = new Crafter();
+    private final Loot loot = new Loot();
+    private String pickaxe;
+    private float throwYaw;
     Pos home;
 
     private Task task = Task.IDLE;
     private Goal goal;
     private Block mineBlock;
-    private Pos mineTarget, collect;
+    private Pos mineTarget;
     private final Set<Pos> vein = new HashSet<>();
     private boolean veinStarted;
     private Pos destination, origin;
@@ -69,7 +74,7 @@ final class Navigator {
     private final Set<Pos> skipped = new HashSet<>();
     private Player followed;
     private List<Pos> path = List.of();
-    private int index, ticks, stuckTicks, miningTicks, replans, collectTicks;
+    private int index, ticks, stuckTicks, miningTicks, replans;
     private double bestDistance, bestGoalEstimate;
     private boolean holdingKeys;
 
@@ -124,7 +129,6 @@ final class Navigator {
         goal = null;
         followed = null;
         mineTarget = null;
-        collect = null;
         eating = false;
         nextPlace = buildTicks = 0;
         destination = null;
@@ -135,14 +139,19 @@ final class Navigator {
         vein.clear();
         veinStarted = false;
         path = List.of();
-        index = ticks = stuckTicks = miningTicks = replans = collectTicks = 0;
+        index = ticks = stuckTicks = miningTicks = replans = 0;
         bestGoalEstimate = Double.MAX_VALUE;
         survival.reset();
         defending = false;
         cave = null;
         visitedCaves.clear();
         caveFails = 0;
-        pause = 0;
+        pause = junkTurn = 0;
+        crafter.cancel();
+        loot.reset();
+        pickaxe = null;
+        WorldGrid.PLACED.clear();
+        WorldGrid.JUNK.clear();
     }
 
     private void say(String text) {
@@ -156,7 +165,8 @@ final class Navigator {
             stop(null);
             return;
         }
-        if (mc.screen != null) {
+        // Our own crafting screen is allowed; any screen the player opens pauses everything.
+        if (mc.screen != null && !crafter.busy()) {
             release();
             return;
         }
@@ -181,6 +191,7 @@ final class Navigator {
         }
 
         if (survival.tick(grid, feet)) {
+            crafter.cancel(); // can't move with a crafting screen open
             if (!defending) say("In danger: dealing with it, then carrying on.");
             defending = true;
             return;
@@ -190,7 +201,9 @@ final class Navigator {
             path = List.of();
             miningTicks = buildTicks = 0;
         }
+        if (craftTick(grid, feet)) return;
         if (autoEat && eat(player)) return;
+        if (dropJunk && junkTick(player)) return;
 
         if (task == Task.MINE && mineTick(grid, feet)) return;
 
@@ -220,6 +233,66 @@ final class Navigator {
         }
         walk(grid, feet);
         if (showPath && ticks % 10 == 0) drawPath();
+    }
+
+    /** Step the last bit of the way onto an item lying in our own cell. */
+    private void nudge(Pos at) {
+        double dx = at.x() + 0.5 - mc.player.getX(), dz = at.z() + 0.5 - mc.player.getZ();
+        if (Math.hypot(dx, dz) < 0.25) return;
+        camera.look(yawTo(dx, dz), 30);
+        if (camera.facing(25)) press(mc.options.keyUp);
+    }
+
+    /** Replace a pickaxe that has broken. True while crafting. */
+    private boolean craftTick(WorldGrid grid, Pos feet) {
+        if (crafter.busy()) {
+            Crafter.State state = crafter.tick();
+            if (state == Crafter.State.FAILED) {
+                say("Couldn't craft a new pickaxe.");
+                pickaxe = null;
+            }
+            path = List.of();
+            return true;
+        }
+        if (task != Task.MINE || ticks % 10 != 0) return false;
+        String held = null;
+        for (int i = 0; i < 36; i++) {
+            String name = Crafter.id(mc.player.getInventory().getItem(i));
+            if (name.endsWith("_pickaxe")) {
+                if (name.equals(pickaxe)) return false;
+                held = name;
+            }
+        }
+        if (pickaxe == null || held != null) {
+            pickaxe = held;
+            return false;
+        }
+        if (!mc.player.onGround()) return false;
+        if (crafter.start(pickaxe, grid, feet)) {
+            say("Pickaxe gone: crafting a new one.");
+            return true;
+        }
+        stop("Stopped: pickaxe gone, and not enough materials to craft another.");
+        return true;
+    }
+
+    /** Throw debris out behind us, one stack at a time. True while doing so. */
+    private boolean junkTick(LocalPlayer player) {
+        if (ticks % 20 == 0) loot.markJunk();
+        if (junkTurn == 0) {
+            if (ticks % 100 != 50 || !player.onGround() || loot.junkSlot() < 0) return false;
+            junkTurn = 1;
+            throwYaw = player.getYRot() + 180;
+        }
+        camera.look(throwYaw, 0);
+        holdingKeys = true;
+        if (++junkTurn > 40 || (camera.facing(15) && junkTurn > 8)) {
+            int slot = loot.junkSlot();
+            if (slot >= 0) loot.throwAway(slot);
+            junkTurn = 0;
+            path = List.of();
+        }
+        return true;
     }
 
     private Pos supportedCell(WorldGrid grid, LocalPlayer player, Pos feet) {
@@ -258,7 +331,6 @@ final class Navigator {
         }
         if (result.path().size() < 2 || replans > 20) {
             if (task == Task.MINE) {
-                collect = null;
                 if (mineTarget != null) {
                     skip();
                 } else if (cave != null) {
@@ -363,28 +435,16 @@ final class Navigator {
         boolean swim = player.isInWater()
                 && (to.y() > feet.y() || player.getY() < to.y() + 0.3 || player.horizontalCollision);
         boolean dive = player.isInWater() && grid.cell(to) == Cell.WATER && player.getY() > to.y() + 0.8;
-        keys.keyJump.setDown(stepUp || swim);
+        boolean hop = flat > 5.5 && camera.facing(6) && player.isSprinting() && player.onGround()
+                && grid.cell(feet.add(0, 2, 0)) == Cell.OPEN;
+        keys.keyJump.setDown(stepUp || swim || hop);
         keys.keyShift.setDown(dive && !swim);
     }
 
     /** Returns true while this tick is spent on mining work that needs no path. */
     private boolean mineTick(WorldGrid grid, Pos feet) {
-        if (collect != null) {
-            // Walk into the gap to pick up the drop.
-            if (feet.equals(collect) || ++collectTicks > 60) {
-                collect = null;
-                goal = null;
-                path = List.of();
-                return true;
-            }
-            goal = Goal.block(collect);
-            return false;
-        }
         if (mineTarget != null && !matches(grid.state(mineTarget).getBlock())) {
-            Pos gap = mineTarget;
-            while (grid.cell(gap.down()) == Cell.OPEN && gap.y() > feet.y() - 2) gap = gap.down();
-            collect = grid.cell(gap.down()) == Cell.SOLID ? gap : null;
-            collectTicks = 0;
+            loot.mined(mineTarget);
             vein.remove(mineTarget);
             veinStarted = true;
             // The new gap may expose nearby blocks that were out of reach.
@@ -398,7 +458,22 @@ final class Navigator {
             bestGoalEstimate = Double.MAX_VALUE;
             return true;
         }
+        // Fetch our drops before moving on to the next block.
         if (mineTarget == null) {
+            Pos drop = loot.next(feet);
+            if (drop != null) {
+                if (ticks % 10 == 0 || goal == null) {
+                    goal = Goal.near(drop, 0.5);
+                    path = List.of();
+                    replans = 0;
+                    bestGoalEstimate = Double.MAX_VALUE;
+                }
+                if (goal.reached(feet)) {
+                    nudge(drop);
+                    return true;
+                }
+                return false;
+            }
             if (ticks >= nextScan) {
                 nextScan = ticks + 40;
                 mineTarget = nextTarget(grid, feet);
@@ -646,15 +721,18 @@ final class Navigator {
         LocalPlayer player = mc.player;
         var state = grid.state(p);
         int slot = player.getInventory().getSelectedSlot();
-        float speed = player.getInventory().getItem(slot).getDestroySpeed(state);
-        for (int i = 0; i < 9; i++) {
-            float s = player.getInventory().getItem(i).getDestroySpeed(state);
-            if (s > speed) {
+        float speed = player.getMainHandItem().getDestroySpeed(state);
+        for (int i = 0; i < 36; i++) {
+            float other = player.getInventory().getItem(i).getDestroySpeed(state);
+            if (other > speed) {
                 slot = i;
-                speed = s;
+                speed = other;
             }
         }
-        player.getInventory().setSelectedSlot(slot);
+        if (player.getMainHandItem().getDestroySpeed(state) < speed) {
+            Supplies.select(mc, slot);
+            return; // start once the tool is in hand
+        }
 
         lookAt(aimPoint(p));
         if (mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
@@ -678,6 +756,7 @@ final class Navigator {
             eating = false;
             return false;
         }
+        if (!player.isUsingItem() && !Supplies.food(player.getMainHandItem())) return true;
         eating = true;
         holdingKeys = true;
         // Look straight up so the use button can't open or plant anything in front.
@@ -699,6 +778,7 @@ final class Navigator {
             buildTicks = 0;
             return;
         }
+        if (!Supplies.building(player.getMainHandItem())) return;
         holdingKeys = true;
         boolean pillar = to.y() > from.y();
         BlockPos support = WorldGrid.toBlock(from.down());
@@ -743,6 +823,7 @@ final class Navigator {
             return;
         }
         mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
+        WorldGrid.PLACED.add(new Pos(to.x(), to.y() - 1, to.z()));
         player.swing(InteractionHand.MAIN_HAND);
         nextPlace = ticks + 4;
     }

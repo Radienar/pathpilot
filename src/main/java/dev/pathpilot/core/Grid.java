@@ -17,6 +17,9 @@ public interface Grid {
     /** False for blocks that stop the player jumping, such as honey. */
     default boolean canJumpFrom(Pos p) { return true; }
 
+    /** True for places best not walked through, such as where junk was thrown. */
+    default boolean avoid(Pos p) { return false; }
+
     /** True for blocks that hurt: lava, fire, cactus and the like. */
     default boolean hazard(Pos p) { return false; }
 

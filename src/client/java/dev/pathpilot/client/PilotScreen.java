@@ -29,7 +29,7 @@ final class PilotScreen extends Screen {
         int y = Math.max(2, height / 2 - 121);
 
         label("PathPilot: " + nav.status(), left, y);
-        y += 22;
+        y += 20;
 
         BlockPos here = minecraft.player.blockPosition();
         int[] start = {here.getX(), here.getY(), here.getZ()};
@@ -39,29 +39,29 @@ final class PilotScreen extends Screen {
             coords[i].setValue(Integer.toString(start[i]));
             addRenderableWidget(coords[i]);
         }
-        y += 22;
+        y += 20;
         button("Go to these coordinates (X Y Z)", left, y, 204, this::goToTyped);
-        y += 22;
+        y += 20;
 
         Block block = looking == null ? null : minecraft.level.getBlockState(looking).getBlock();
         button("Go to block I'm looking at", left, y, 204, () -> {
             nav.goTo(new Pos(looking.getX(), looking.getY(), looking.getZ()));
             close();
         }).active = looking != null;
-        y += 22;
+        y += 20;
         String name = block == null ? "(look at one first)" : BuiltInRegistries.BLOCK.getKey(block).getPath();
         button("Mine: " + name, left, y, 204, () -> {
             nav.mine(block);
             close();
         }).active = block != null;
-        y += 22;
+        y += 20;
         button("Choose a block to mine...", left, y, 204, () -> minecraft.setScreen(new BlockPickerScreen(nav, this)));
-        y += 22;
+        y += 20;
         button("Follow nearest player", left, y, 204, () -> {
             nav.follow();
             close();
         });
-        y += 22;
+        y += 20;
         button("Set home here", left, y, 100, () -> {
             nav.home = new Pos(here.getX(), here.getY(), here.getZ());
             rebuildWidgets();
@@ -70,7 +70,7 @@ final class PilotScreen extends Screen {
             nav.goTo(nav.home);
             close();
         }).active = nav.home != null;
-        y += 22;
+        y += 20;
         button("Digging: " + (nav.allowDigging ? "ON" : "OFF"), left, y, 100, () -> {
             nav.allowDigging = !nav.allowDigging;
             rebuildWidgets();
@@ -79,7 +79,7 @@ final class PilotScreen extends Screen {
             nav.showPath = !nav.showPath;
             rebuildWidgets();
         });
-        y += 22;
+        y += 20;
         button("Building: " + (nav.allowBuilding ? "ON" : "OFF"), left, y, 100, () -> {
             nav.allowBuilding = !nav.allowBuilding;
             rebuildWidgets();
@@ -88,7 +88,12 @@ final class PilotScreen extends Screen {
             nav.autoEat = !nav.autoEat;
             rebuildWidgets();
         });
-        y += 22;
+        y += 20;
+        button("Drop junk: " + (nav.dropJunk ? "ON" : "OFF"), left, y, 204, () -> {
+            nav.dropJunk = !nav.dropJunk;
+            rebuildWidgets();
+        });
+        y += 20;
         String range = nav.range == 0 ? "loaded only" : nav.range + " chunks";
         button("Range: " + range, left, y, 126, () -> {
             int next = 0;
@@ -122,7 +127,7 @@ final class PilotScreen extends Screen {
     }
 
     private Button button(String text, int x, int y, int w, Runnable action) {
-        return addRenderableWidget(Button.builder(Component.literal(text), b -> action.run()).bounds(x, y, w, 20).build());
+        return addRenderableWidget(Button.builder(Component.literal(text), b -> action.run()).bounds(x, y, w, 19).build());
     }
 
     private void close() {

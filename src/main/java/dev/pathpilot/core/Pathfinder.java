@@ -78,6 +78,7 @@ public final class Pathfinder {
     /** A careful player keeps away from things that burn and from the edges of long drops. */
     private double caution(Pos p) {
         return cautions.computeIfAbsent(p, at -> {
+            if (grid.avoid(at)) return 8.0;
             for (int x = -1; x <= 1; x++) {
                 for (int z = -1; z <= 1; z++) {
                     if (grid.hazard(at.add(x, 0, z)) || grid.hazard(at.add(x, -1, z))) return 12.0;
@@ -180,13 +181,13 @@ public final class Pathfinder {
             // Never over lava or unloaded chunks: those read as BLOCKED.
             if (grid.cell(side) == Cell.OPEN && passable(side.up()) && !supported(side)
                     && grid.cell(side.down()) != Cell.BLOCKED) {
-                out.accept(side, 8);
+                out.accept(side, 4);
             }
         }
         double headroom = clear(p.add(0, 2, 0));
         if (grid.cell(p) == Cell.OPEN && grid.cell(p.up()) == Cell.OPEN && headroom < NO
                 && (grid.cell(p.down()) != Cell.SOLID || grid.canJumpFrom(p.down()))) {
-            out.accept(p.up(), 9 + headroom);
+            out.accept(p.up(), 4.5 + headroom);
         }
     }
 

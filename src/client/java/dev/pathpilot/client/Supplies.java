@@ -41,21 +41,46 @@ final class Supplies {
         return count;
     }
 
-    /** Puts a matching item in hand, moving it into the hotbar if needed. False if there is none. */
-    static boolean hold(Minecraft mc, Predicate<ItemStack> wanted) {
+    private static long lastSwitch;
+
+    /**
+     * Brings the item in this inventory slot (0-35) to hand. Changes are limited to a few per second
+     * so competing needs can't make the hand flicker; callers check the main hand before using it.
+     */
+    static void select(Minecraft mc, int slot) {
+        long now = mc.level.getGameTime();
+        if (now >= lastSwitch && now - lastSwitch < 6) return;
         LocalPlayer player = mc.player;
-        if (wanted.test(player.getMainHandItem())) return true;
-        for (int i = 0; i < 9; i++) {
-            if (wanted.test(player.getInventory().getItem(i))) {
-                player.getInventory().setSelectedSlot(i);
-                return true;
-            }
+        if (slot < 9) {
+            if (player.getInventory().getSelectedSlot() == slot) return;
+            player.getInventory().setSelectedSlot(slot);
+        } else {
+            // Swap into a hotbar slot that doesn't hold a tool, weapon or food.
+            int hotbar = spareHotbarSlot(player);
+            player.getInventory().setSelectedSlot(hotbar);
+            mc.gameMode.handleInventoryMouseClick(player.inventoryMenu.containerId, slot, hotbar,
+                    ClickType.SWAP, player);
         }
-        for (int i = 9; i < 36; i++) {
-            if (wanted.test(player.getInventory().getItem(i))) {
-                int hotbar = player.getInventory().getSelectedSlot();
-                mc.gameMode.handleInventoryMouseClick(player.inventoryMenu.containerId, i, hotbar,
-                        ClickType.SWAP, player);
+        lastSwitch = now;
+    }
+
+    private static int spareHotbarSlot(LocalPlayer player) {
+        for (int i = 0; i < 9; i++) {
+            if (player.getInventory().getItem(i).isEmpty()) return i;
+        }
+        for (int i = 8; i >= 0; i--) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (!stack.isDamageableItem() && !food(stack)) return i;
+        }
+        return 8;
+    }
+
+    /** Asks for a matching item in hand. False if the player has none at all. */
+    static boolean hold(Minecraft mc, Predicate<ItemStack> wanted) {
+        if (wanted.test(mc.player.getMainHandItem())) return true;
+        for (int i = 0; i < 36; i++) {
+            if (wanted.test(mc.player.getInventory().getItem(i))) {
+                select(mc, i);
                 return true;
             }
         }

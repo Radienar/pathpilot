@@ -2,6 +2,8 @@ package dev.pathpilot.client;
 
 import dev.pathpilot.core.Grid;
 import dev.pathpilot.core.Pos;
+import java.util.HashSet;
+import java.util.Set;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -15,9 +17,16 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 /** Reads the live client world. Use on the client thread only. */
 final class WorldGrid implements Grid {
+    /** Blocks we placed; never broken again, which stops place-then-mine loops. */
+    static final Set<Pos> PLACED = new HashSet<>();
+    static final Set<Pos> JUNK = new HashSet<>();
+
     private final ClientLevel level;
 
     WorldGrid(ClientLevel level) { this.level = level; }
+
+    @Override
+    public boolean avoid(Pos p) { return JUNK.contains(p); }
 
     static BlockPos toBlock(Pos p) { return new BlockPos(p.x(), p.y(), p.z()); }
 
@@ -61,7 +70,7 @@ final class WorldGrid implements Grid {
 
     /** Never break containers, unbreakable blocks, or blocks holding back liquid or gravel. */
     boolean safeToBreak(Pos p) {
-        if (!loaded(p)) return false;
+        if (!loaded(p) || PLACED.contains(p)) return false;
         BlockState s = state(p);
         if (s.hasBlockEntity() || s.getDestroySpeed(level, toBlock(p)) < 0) return false;
         if (state(p.up()).getBlock() instanceof FallingBlock) return false;
