@@ -12,20 +12,31 @@ public final class Pathfinder {
     /** complete is false when the path only gets closer to the goal. */
     public record Result(List<Pos> path, boolean complete) {}
 
-    private record Node(Pos pos, Node parent, double cost, double score) {}
+    /** placed counts blocks laid so far; onPlaced means this node stands on one of them. */
+    private record Node(Pos pos, Node parent, double cost, double score, int placed, boolean onPlaced) {}
 
     private final Grid grid;
     private final boolean canDig;
 
+    private final int blocks;
+    private final boolean noDiving;
+
     public Pathfinder(Grid grid, boolean canDig) {
+        this(grid, canDig, 0, false);
+    }
+
+    /** blocks is how many building blocks may be placed; noDiving forbids going fully underwater. */
+    public Pathfinder(Grid grid, boolean canDig, int blocks, boolean noDiving) {
         this.grid = grid;
         this.canDig = canDig;
+        this.blocks = blocks;
+        this.noDiving = noDiving;
     }
 
     public Result find(Pos start, Goal goal, int maxNodes, long maxMillis) {
         PriorityQueue<Node> open = new PriorityQueue<>(Comparator.comparingDouble(Node::score));
         Map<Pos, Double> best = new HashMap<>();
-        Node first = new Node(start, null, 0, goal.estimate(start));
+        Node first = new Node(start, null, 0, goal.estimate(start), 0, false);
         open.add(first);
         best.put(start, 0.0);
         Node closest = first;
@@ -46,9 +57,18 @@ public final class Pathfinder {
                 double cost = node.cost + step;
                 if (cost < best.getOrDefault(next, NO)) {
                     best.put(next, cost);
-                    open.add(new Node(next, node, cost, cost + goal.estimate(next)));
+                    open.add(new Node(next, node, cost, cost + goal.estimate(next), node.placed, false));
                 }
             });
+            if (node.placed < blocks) {
+                building(node, (next, step) -> {
+                    double cost = node.cost + step;
+                    if (cost < best.getOrDefault(next, NO)) {
+                        best.put(next, cost);
+                        open.add(new Node(next, node, cost, cost + goal.estimate(next), node.placed + 1, true));
+                    }
+                });
+            }
         }
         return new Result(trace(closest), false);
     }
@@ -97,17 +117,36 @@ public final class Pathfinder {
         Pos above = p.up();
         if (swimming && passable(above) && passable(above.up())) out.accept(above, 2);
         Pos below = p.down();
-        if (grid.cell(below) == Cell.WATER) out.accept(below, 2);
+        if (grid.cell(below) == Cell.WATER) out.accept(below, travel(below));
 
         // Dig straight down one block, only onto something safe.
         double dig = clear(below);
         if (grid.cell(below) == Cell.SOLID && dig < NO && supported(below)) out.accept(below, 1 + dig);
     }
 
+    /** Moves that need a block placed: bridging sideways and pillaring up. */
+    private void building(Node node, Sink out) {
+        Pos p = node.pos;
+        if (!node.onPlaced && grid.cell(p.down()) != Cell.SOLID) return;
+        for (int[] s : SIDES) {
+            Pos side = p.add(s[0], 0, s[1]);
+            // Never over lava or unloaded chunks: those read as BLOCKED.
+            if (grid.cell(side) == Cell.OPEN && passable(side.up()) && !supported(side)
+                    && grid.cell(side.down()) != Cell.BLOCKED) {
+                out.accept(side, 8);
+            }
+        }
+        double headroom = clear(p.add(0, 2, 0));
+        if (grid.cell(p) == Cell.OPEN && grid.cell(p.up()) == Cell.OPEN && headroom < NO) {
+            out.accept(p.up(), 9 + headroom);
+        }
+    }
+
     /** Water is slower than land, and being fully under it risks drowning. */
     private double travel(Pos to) {
         if (grid.cell(to) != Cell.WATER) return 1;
-        return grid.cell(to.up()) == Cell.WATER ? 6 : 3;
+        if (grid.cell(to.up()) != Cell.WATER) return 3;
+        return noDiving ? NO : 6;
     }
 
     private boolean passable(Pos p) {

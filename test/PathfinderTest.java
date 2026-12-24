@@ -96,6 +96,30 @@ public class PathfinderTest {
         check("reaches a goal 5000 blocks away",
                 r.complete() && r.path().get(r.path().size() - 1).x() >= 4952);
 
+        g = new Flat();
+        for (int z = -40; z <= 40; z++) for (int x = 2; x <= 4; x++) g.set(x, -1, z, Grid.Cell.OPEN);
+        for (int z = -40; z <= 40; z++) for (int x = 2; x <= 4; x++) for (int y = -9; y < -1; y++) g.set(x, y, z, Grid.Cell.OPEN);
+        r = new Pathfinder(g, false, 8, false).find(start, Goal.block(end), 20000, 2000);
+        check("bridges a gap", r.complete());
+        r = new Pathfinder(g, false, 2, false).find(start, Goal.block(end), 20000, 2000);
+        check("won't bridge without enough blocks",
+                !r.complete() || r.path().stream().anyMatch(p -> Math.abs(p.z()) > 40));
+
+        r = new Pathfinder(new Flat(), false, 8, false).find(start, Goal.block(new Pos(0, 4, 0)), 20000, 2000);
+        check("pillars upward", r.complete() && r.path().size() == 5);
+
+        g = new Flat();
+        for (int y = 0; y < 2; y++) g.set(3, y, 0, Grid.Cell.WATER);
+        r = new Pathfinder(g, false, 0, true).find(start, Goal.block(end), 20000, 2000);
+        check("no-dive path avoids deep water",
+                r.complete() && !r.path().contains(new Pos(3, 0, 0)));
+
+        g = new Flat();
+        g.set(5, -1, 5, Grid.Cell.SOLID);
+        g.set(5, 0, 5, Grid.Cell.WATER);
+        check("ore under water counts as submerged", Goal.submerged(g, new Pos(5, -1, 5)));
+        check("dry ore does not", !Goal.submerged(g, new Pos(8, -1, 8)));
+
         System.exit(failures == 0 ? 0 : 1);
     }
 }

@@ -21,6 +21,12 @@ Install Fabric Loader for 1.21.11, then put the PathPilot jar and Fabric API in 
 
 It stops if you take damage. Keep the game window focused, or digging won't register.
 
+## Water, food, building
+- Ores that would have to be mined underwater are skipped, and mining routes don't dive.
+- Auto eat uses food from your inventory when hunger is low. It never eats harmful food or golden apples.
+- Building bridges and pillars with dirt, cobblestone, stone-type blocks or planks. It never bridges over lava.
+- Targeted ores get a red box; the rest of the vein gets yellow boxes.
+
 ## Range
 The game only sends your client the chunks within render distance (32 at most). PathPilot searches all of those,
 then walks a widening square spiral and keeps searching, out to the range set in the menu (default 500 chunks).
@@ -28,7 +34,7 @@ Covering that whole area takes many hours. Travel to typed coordinates works at 
 With digging off, only ores with an exposed side are targeted.
 
 ## Not included (Baritone has these)
-Bridging and pillaring, building schematics, farming, elytra flight, parkour jumps, long-range cached maps,
+building schematics, farming, elytra flight, parkour jumps, long-range cached maps,
 and opening doors. It can also find blocks you couldn't see, because it reads all loaded chunks.
 
 Many servers ban automation and x-ray style searching. Use it in singleplayer or where it's allowed.

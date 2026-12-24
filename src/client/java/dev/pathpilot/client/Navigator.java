@@ -15,6 +15,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gizmos.GizmoStyle;
+import net.minecraft.gizmos.Gizmos;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -37,6 +41,10 @@ final class Navigator {
     private final Minecraft mc = Minecraft.getInstance();
     boolean allowDigging = false;
     boolean showPath = true;
+    boolean allowBuilding = true;
+    boolean autoEat = true;
+    private boolean eating;
+    private int nextPlace, buildTicks;
     Pos home;
 
     private Task task = Task.IDLE;
@@ -110,6 +118,8 @@ final class Navigator {
         followed = null;
         mineTarget = null;
         collect = null;
+        eating = false;
+        nextPlace = buildTicks = 0;
         destination = null;
         waypoint = null;
         farTravel = false;
@@ -145,6 +155,8 @@ final class Navigator {
         lastHealth = player.getHealth();
         ticks++;
         release();
+        drawOres();
+        if (autoEat && eat(player)) return;
 
         WorldGrid grid = new WorldGrid(mc.level);
         Pos feet = new Pos((int) Math.floor(player.getX()), (int) Math.floor(player.getY() + 0.5),
@@ -199,7 +211,9 @@ final class Navigator {
     private boolean plan(WorldGrid grid, Pos feet) {
         // Wait until landed so the path starts from a real standing position.
         if (!mc.player.onGround() && !mc.player.isInWater()) return false;
-        var result = new Pathfinder(grid, mayDig()).find(feet, goal, 30000, 40);
+        int blocks = allowBuilding ? Supplies.countBlocks(mc.player) : 0;
+        boolean noDiving = task == Task.MINE && !mc.player.isUnderWater();
+        var result = new Pathfinder(grid, mayDig(), blocks, noDiving).find(feet, goal, 30000, 40);
         double estimate = goal.estimate(feet);
         if (task != Task.FOLLOW) {
             // Give up if repeated replanning is not getting any closer.
@@ -255,6 +269,12 @@ final class Navigator {
             }
         }
         miningTicks = 0;
+
+        if (to.y() >= from.y() && grid.cell(to) != Cell.WATER && grid.cell(to.down()) != Cell.SOLID) {
+            build(grid, from, to);
+            return;
+        }
+        buildTicks = 0;
 
         double dx = to.x() + 0.5 - player.getX(), dz = to.z() + 0.5 - player.getZ();
         double flat = Math.sqrt(dx * dx + dz * dz);
@@ -327,7 +347,7 @@ final class Navigator {
                 nextScan = ticks + 40;
                 mineTarget = nextTarget(grid, feet);
                 if (mineTarget != null) {
-                    goal = Goal.mine(List.of(mineTarget));
+                    goal = Goal.mine(List.of(mineTarget), p -> grid.cell(p.up()) != Cell.WATER);
                     path = List.of();
                     miningTicks = 0;
                     replans = 0;
@@ -335,6 +355,10 @@ final class Navigator {
                 }
             }
             if (mineTarget == null) return explore(feet);
+        }
+        if (mc.player.isUnderWater() || Goal.submerged(grid, mineTarget)) {
+            skip();
+            return true;
         }
         boolean steady = mc.player.onGround() || mc.player.isInWater();
         boolean visible = blocking(mineTarget) == null;
@@ -382,7 +406,8 @@ final class Navigator {
 
     /** Finish the current vein before looking for another one. */
     private Pos nextTarget(WorldGrid grid, Pos feet) {
-        vein.removeIf(p -> skipped.contains(p) || !matches(grid.state(p).getBlock()) || !grid.safeToMine(p));
+        vein.removeIf(p -> skipped.contains(p) || !matches(grid.state(p).getBlock()) || !grid.safeToMine(p)
+                || Goal.submerged(grid, p));
         Pos inVein = vein.stream().min(Comparator.comparingDouble(p -> p.distance(feet))).orElse(null);
         if (inVein != null) return inVein;
 
@@ -456,7 +481,7 @@ final class Navigator {
                         Pos p = new Pos((cx << 4) + x, baseY + y, (cz << 4) + z);
                         double d = p.distance(feet);
                         if (d < bestDist && !skipped.contains(p) && (allowDigging || exposed(grid, p))
-                                && grid.safeToMine(p)) {
+                                && grid.safeToMine(p) && !Goal.submerged(grid, p)) {
                             best = p;
                             bestDist = d;
                         }
@@ -523,6 +548,81 @@ final class Navigator {
         if (player.isInWater()) mc.options.keyJump.setDown(true);
     }
 
+    /** Returns true while eating, which pauses everything else. */
+    private boolean eat(LocalPlayer player) {
+        int hunger = player.getFoodData().getFoodLevel();
+        boolean hungry = hunger <= 14 || (hunger < 18 && player.getHealth() < player.getMaxHealth());
+        // Once started, keep the button held until the bite is finished.
+        if (!hungry && !(eating && player.isUsingItem())) {
+            eating = false;
+            return false;
+        }
+        if (!player.isUsingItem() && !Supplies.hold(mc, Supplies::food)) {
+            eating = false;
+            return false;
+        }
+        eating = true;
+        holdingKeys = true;
+        // Look straight up so the use button can't open or plant anything in front.
+        player.setXRot(-90);
+        if (player.isInWater()) mc.options.keyJump.setDown(true);
+        mc.options.keyUse.setDown(true);
+        return true;
+    }
+
+    /** Lay the block the next step stands on: a bridge piece, or a pillar under our own feet. */
+    private void build(WorldGrid grid, Pos from, Pos to) {
+        LocalPlayer player = mc.player;
+        if (!allowBuilding || !Supplies.hold(mc, Supplies::building) || ++buildTicks > 100) {
+            path = List.of();
+            buildTicks = 0;
+            return;
+        }
+        Pos target = to.down();
+        if (to.y() > from.y()) {
+            // Centre on the block first, then jump and place underneath.
+            double dx = from.x() + 0.5 - player.getX(), dz = from.z() + 0.5 - player.getZ();
+            if (Math.hypot(dx, dz) > 0.2 && player.onGround()) {
+                player.setYRot((float) (Math.toDegrees(Math.atan2(dz, dx)) - 90));
+                holdingKeys = true;
+                mc.options.keyShift.setDown(true);
+                mc.options.keyUp.setDown(true);
+                return;
+            }
+            holdingKeys = true;
+            mc.options.keyJump.setDown(true);
+            if (player.getY() < target.y() + 1.05) return;
+        }
+        if (ticks < nextPlace) return;
+        for (Direction side : Direction.values()) {
+            BlockPos against = WorldGrid.toBlock(target).relative(side);
+            if (grid.cell(new Pos(against.getX(), against.getY(), against.getZ())) != Cell.SOLID) continue;
+            Direction face = side.getOpposite();
+            Vec3 point = Vec3.atCenterOf(against).add(face.getStepX() * 0.5, face.getStepY() * 0.5,
+                    face.getStepZ() * 0.5);
+            mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, new BlockHitResult(point, face, against, false));
+            player.swing(InteractionHand.MAIN_HAND);
+            nextPlace = ticks + 4;
+            return;
+        }
+        path = List.of();
+    }
+
+    /** Red box on the current target, yellow on the rest of the vein; visible through walls. */
+    private void drawOres() {
+        if (task != Task.MINE) return;
+        try (var scope = mc.collectPerTickGizmos()) {
+            for (Pos p : vein) {
+                if (!p.equals(mineTarget) && matches(mc.level.getBlockState(WorldGrid.toBlock(p)).getBlock())) {
+                    Gizmos.cuboid(WorldGrid.toBlock(p), GizmoStyle.stroke(0xFFFFD000)).setAlwaysOnTop();
+                }
+            }
+            if (mineTarget != null) {
+                Gizmos.cuboid(WorldGrid.toBlock(mineTarget), GizmoStyle.stroke(0xFFFF3030, 4.0F)).setAlwaysOnTop();
+            }
+        }
+    }
+
     /** Only releases keys this mod pressed, so manual play is never affected. */
     private void release() {
         if (!holdingKeys) return;
@@ -530,6 +630,7 @@ final class Navigator {
         mc.options.keyJump.setDown(false);
         mc.options.keyShift.setDown(false);
         mc.options.keyAttack.setDown(false);
+        mc.options.keyUse.setDown(false);
         holdingKeys = false;
     }
 
