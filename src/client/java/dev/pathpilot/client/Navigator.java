@@ -99,7 +99,7 @@ final class Navigator {
     }
 
     private void say(String text) {
-        if (mc.player != null) mc.player.sendSystemMessage(Component.literal("[PathPilot] " + text));
+        if (mc.player != null) mc.player.displayClientMessage(Component.literal("[PathPilot] " + text), false);
     }
 
     void tick() {
@@ -109,7 +109,7 @@ final class Navigator {
             stop(null);
             return;
         }
-        if (mc.gui.screen() != null) {
+        if (mc.screen != null) {
             release();
             return;
         }

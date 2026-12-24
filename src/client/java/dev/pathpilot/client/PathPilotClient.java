@@ -3,7 +3,7 @@ package dev.pathpilot.client;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.resources.Identifier;
 
@@ -12,10 +12,10 @@ public final class PathPilotClient implements ClientModInitializer {
     public void onInitializeClient() {
         KeyMapping.Category category =
                 KeyMapping.Category.register(Identifier.fromNamespaceAndPath("pathpilot", "main"));
-        KeyMapping menu = KeyMappingHelper.registerKeyMapping(
-                new KeyMapping("key.pathpilot.menu", InputConstants.Type.KEYBOARD, InputConstants.KEY_B, category));
-        KeyMapping stop = KeyMappingHelper.registerKeyMapping(
-                new KeyMapping("key.pathpilot.stop", InputConstants.Type.KEYBOARD, InputConstants.KEY_N, category));
+        KeyMapping menu = KeyBindingHelper.registerKeyBinding(
+                new KeyMapping("key.pathpilot.menu", InputConstants.Type.KEYSYM, InputConstants.KEY_B, category));
+        KeyMapping stop = KeyBindingHelper.registerKeyBinding(
+                new KeyMapping("key.pathpilot.stop", InputConstants.Type.KEYSYM, InputConstants.KEY_N, category));
 
         Navigator[] nav = new Navigator[1];
         Object[] world = new Object[1];
@@ -28,8 +28,8 @@ public final class PathPilotClient implements ClientModInitializer {
             }
             while (stop.consumeClick()) nav[0].stop("Stopped.");
             while (menu.consumeClick()) {
-                if (mc.player != null && mc.gui.screen() == null) {
-                    mc.gui.setScreen(new PilotScreen(nav[0], mc.hitResult));
+                if (mc.player != null && mc.screen == null) {
+                    mc.setScreen(new PilotScreen(nav[0], mc.hitResult));
                 }
             }
             nav[0].tick();

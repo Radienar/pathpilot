@@ -1,16 +1,16 @@
 # PathPilot
 
-A Baritone-style pathfinder and auto-miner for Minecraft Java 26.4.1 (Fabric), run entirely from a menu and two keys.
+A Baritone-style pathfinder and auto-miner for Minecraft Java 1.21.11 (Fabric), run entirely from a menu and two keys.
 
 **Status:** builds successfully and the pathfinding core is tested. It has not yet been tried in game.
 
 ## Build
-Needs JDK 25 and Gradle 9.8.0: run `gradle build`, then take the jar from `build/libs/`.
+Needs JDK 21 and Gradle 9.8.0: run `gradle build`, then take the jar from `build/libs/`.
 No local tools: upload this folder's contents (including `.github`) to a new GitHub repository,
 wait for the Actions run to finish, then download the jar from the Releases page.
 
 ## Install
-Install Fabric Loader for 26.4.1, then put the PathPilot jar and Fabric API in your `mods` folder.
+Install Fabric Loader for 1.21.11, then put the PathPilot jar and Fabric API in your `mods` folder.
 
 ## Use
 - **B** opens the menu. **N** stops immediately. Both can be rebound in Controls.

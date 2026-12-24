@@ -106,7 +106,7 @@ final class PilotScreen extends Screen {
     }
 
     private void close() {
-        minecraft.gui.setScreen(null);
+        minecraft.setScreen(null);
     }
 
     @Override
