@@ -2,7 +2,8 @@
 
 A Baritone-style pathfinder and auto-miner for Minecraft Java 1.21.11 (Fabric), run entirely from a menu and two keys.
 
-**Status:** builds successfully and the pathfinding core is tested. It has not yet been tried in game.
+**Status:** the pathfinding and combat rules are unit tested, and a set of scenarios is played in a real Minecraft
+client on every push (see `src/gametest`). Those use small flat test arenas, so natural caves are less proven.
 
 ## Build
 Needs JDK 25 and Gradle 9.8.0: run `gradle build`, then take the jar from `build/libs/`.
@@ -27,9 +28,22 @@ Install Fabric Loader for 1.21.11, then put the PathPilot jar and Fabric API in 
 - Building bridges and pillars with dirt, cobblestone, stone-type blocks or planks. It never bridges over lava.
 - Targeted ores get a red box; the rest of the vein gets yellow boxes.
 
-## Danger and movement
-If hurt, it escapes fire, lava and water, fights with a sword or axe if you have one and more than 4 hearts,
-and otherwise runs. Then it resumes. It can still die, so watch it.
+## Fighting and danger
+It puts on armour, holds a shield in the off hand and uses your best sword or axe.
+- Creepers: one hit, step back, repeat. If one is about to blow and too close to outrun, it raises the shield.
+- Skeletons and other shooters: closes in behind a raised shield, or uses a bow from range.
+- Groups: fights from a narrow spot if there is one, otherwise backs away while hitting.
+- Endermen: keeps its eyes down and leaves them alone unless they attack.
+- Warden, ghast, guardians and the like, or when badly hurt: retreats. Eats a golden apple in an emergency.
+- Escapes lava and fire, and swims up when short of air. It can still die, so watch it.
+
+## Staying out of trouble
+- It keeps out of reach of monster spawners, trial spawners and shriekers that can summon the warden, which
+  covers dungeons, mineshaft spider nests, fortresses, strongholds, trial chambers and ancient cities that have them.
+  Ores inside are shown grey. Structures with no such block (ocean monuments, outposts) are not recognised.
+- It places torches in pitch dark, and won't place a block where a creature is standing.
+- It won't mine an ore your tools can't collect. If it runs out of suitable tools, inventory space or food,
+  it goes to your home point, or stops if none is set.
 
 ## Tools, drops and junk
 - If your pickaxe breaks while mining, it crafts the same kind if you carry the materials (diamond in place of

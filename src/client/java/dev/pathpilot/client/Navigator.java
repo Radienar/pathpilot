@@ -178,7 +178,9 @@ final class Navigator {
     private boolean mustTurnBack(LocalPlayer player) {
         if (ticks % 20 != 0 || chasing != null) return false;
         String why = null;
-        if (!player.hasInfiniteMaterials() && !canHarvest(mineBlock)) {
+        boolean replacing = pickaxe != null && !noSpare
+                && !Supplies.has(player, stack -> Crafter.id(stack).equals(pickaxe));
+        if (!player.hasInfiniteMaterials() && !canHarvest(mineBlock) && !replacing) {
             why = "No tool left that can mine this.";
         } else if (!roomForDrops() && loot.junkSlot() < 0) {
             why = "Inventory full.";
@@ -357,7 +359,7 @@ final class Navigator {
         else if (surfacing > 0) surfacing--;
         drawOres();
         // Out of our depth, keep treading water even while standing by; steering may override this.
-        if (player.isInWater() && player.getY() % 1 != 0 && deepWater(player)) press(mc.options.keyJump);
+        if (player.isInWater() && deepWater(player)) press(mc.options.keyJump);
         if (task == Task.BUILD) {
             try (var scope = mc.collectPerTickGizmos()) {
                 builder.draw();
@@ -1190,6 +1192,11 @@ final class Navigator {
             }
         } else {
             blocked = 0;
+        }
+        // Never break the ore itself with something that would leave no drop.
+        if (task == Task.MINE && matches(state.getBlock()) && !player.hasInfiniteMaterials()
+                && !canHarvest(state.getBlock())) {
+            return;
         }
         boolean onIt = mc.hitResult instanceof BlockHitResult seen && seen.getType() == HitResult.Type.BLOCK
                 && seen.getBlockPos().equals(WorldGrid.toBlock(p));

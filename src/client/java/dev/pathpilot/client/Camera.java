@@ -34,7 +34,8 @@ final class Camera {
 
     private static boolean wouldStare(Minecraft mc, LocalPlayer player, float yaw, float pitch) {
         for (var entity : mc.level.entitiesForRendering()) {
-            if (!(entity instanceof EnderMan enderman) || enderman.isCreepy() || player.distanceTo(enderman) > 40) {
+            if (!(entity instanceof EnderMan enderman) || enderman.isCreepy() || player.distanceTo(enderman) > 40
+                    || !player.hasLineOfSight(enderman)) {
                 continue;
             }
             var to = enderman.getEyePosition().subtract(player.getEyePosition());
