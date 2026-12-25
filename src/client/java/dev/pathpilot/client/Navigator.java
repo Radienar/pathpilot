@@ -768,10 +768,12 @@ final class Navigator {
             }
             if (mineTarget == null) return !vein.isEmpty() || explore(feet);
         }
-        if (mc.player.isUnderWater() || Goal.submerged(grid, mineTarget)) {
+        if (Goal.submerged(grid, mineTarget)) {
             skip();
             return true;
         }
+        // Dunked on the way there: that says nothing about the ore. Keep travelling and surface.
+        if (mc.player.isUnderWater()) return false;
         // A moment to look at a newly spotted block before heading off.
         if (pause > 0) {
             pause--;

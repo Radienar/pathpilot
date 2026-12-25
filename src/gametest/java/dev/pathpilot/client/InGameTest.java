@@ -28,9 +28,10 @@ public class InGameTest implements FabricClientGameTest {
         try (TestSingleplayerContext singleplayer = context.worldBuilder().create()) {
             world = singleplayer;
             world.getClientWorld().waitForChunksRender();
-            command("gamerule doMobSpawning false");
+            command("gamerule minecraft:spawn_mobs false");
             command("difficulty normal");
-            command("time set day");
+            // Night, so that monsters don't simply burn: whatever dies was fought.
+            command("time set midnight");
 
             scenario("mines an ore in the open and collects it", () -> {
                 give("iron_pickaxe 1");
@@ -82,6 +83,47 @@ public class InGameTest implements FabricClientGameTest {
                 start(nav -> nav.mine(Blocks.IRON_ORE));
                 context.waitTicks(400);
                 return context.computeOnClient(mc -> mc.player.getHealth() > 8);
+            });
+
+            scenario("closes on a skeleton behind a shield", () -> {
+                give("iron_sword 1");
+                give("iron_pickaxe 1");
+                give("shield 1");
+                give("iron_chestplate 1");
+                set(30, 0, 0, "iron_ore");
+                context.waitTicks(40);
+                summon("skeleton", 12, 0, 0);
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                context.waitTicks(10);
+                return until(mc -> count(mc, EntityType.SKELETON) == 0 && mc.player.getHealth() > 8, 600);
+            });
+
+            scenario("fights off three zombies", () -> {
+                give("iron_sword 1");
+                give("iron_pickaxe 1");
+                give("iron_chestplate 1");
+                give("iron_leggings 1");
+                set(30, 0, 0, "iron_ore");
+                context.waitTicks(40);
+                summon("zombie", 7, 0, 0);
+                summon("zombie", 7, 0, 2);
+                summon("zombie", 7, 0, -2);
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                context.waitTicks(10);
+                return until(mc -> count(mc, EntityType.ZOMBIE) == 0 && mc.player.getHealth() > 6, 1200);
+            });
+
+            scenario("puts torches down in the dark", () -> {
+                give("iron_pickaxe 1");
+                give("torch 16");
+                fill(-2, 0, -3, 20, 3, 3, "stone");
+                fill(-1, 0, -1, 19, 1, 1, "air");
+                set(18, 0, 0, "iron_ore");
+                context.waitTicks(40);
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                return until(mc -> has(mc, "raw_iron"), 900) && context.computeOnClient(mc -> BlockPos
+                        .betweenClosedStream(base.offset(-1, 0, -1), base.offset(19, 1, 1))
+                        .anyMatch(p -> mc.level.getBlockState(p).is(Blocks.TORCH)));
             });
 
             scenario("stays away from a spawner", () -> {
