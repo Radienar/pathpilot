@@ -34,7 +34,7 @@ jobs:
         with:
           gradle-version: 9.8.0
       - run: sudo apt-get update && sudo apt-get install -y xvfb mesa-vulkan-drivers libgl1-mesa-dri
-      - run: gradle inGameTest
+      - run: xvfb-run -a -s "-screen 0 1280x720x24" gradle runClientGameTest
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

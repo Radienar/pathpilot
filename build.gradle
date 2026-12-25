@@ -28,7 +28,6 @@ fabricApi {
 dependencies {
     gametestImplementation sourceSets.client.output
     gametestImplementation sourceSets.client.compileClasspath
-    productionRuntimeMods "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     mappings loom.officialMojangMappings()
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
@@ -41,9 +40,3 @@ processResources {
 }
 
 tasks.withType(JavaCompile).configureEach { options.release = 21 }
-
-// Runs the built mod inside a real Minecraft client and plays through the scenarios in src/gametest.
-tasks.register('inGameTest', net.fabricmc.loom.task.prod.ClientProductionRunTask) {
-    jvmArgs.add('-Dfabric.client.gametest')
-    useXVFB = true
-}
