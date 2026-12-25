@@ -325,6 +325,14 @@ final class Navigator {
             feet = feet.down();
         }
 
+        // Sunk under open water: plan from the surface above, so routes swim across the top
+        // instead of following the bottom.
+        if (player.isInWater() && grid.cell(feet) == Cell.WATER) {
+            Pos top = feet;
+            for (int i = 0; i < 12 && grid.cell(top.up()) == Cell.WATER; i++) top = top.up();
+            if (grid.cell(top.up()) == Cell.OPEN) feet = top;
+        }
+
         if (player.onGround() && !player.isInWater() && grid.cell(feet.down()) != Cell.SOLID) {
             feet = supportedCell(grid, player, feet);
         }
@@ -523,7 +531,7 @@ final class Navigator {
         if (blocks == 0 && allowBuilding && task == Task.BUILD && mc.player.hasInfiniteMaterials()) {
             giveScaffolding();
         }
-        boolean noDiving = task == Task.MINE && !mc.player.isUnderWater();
+        boolean noDiving = task == Task.MINE && (!mc.player.isUnderWater() || grid.cell(feet.up()) == Cell.OPEN);
         var result = new Pathfinder(grid, mayDig(), blocks, noDiving).prefer(previousRoute)
                 // Drops and follow targets are often behind us, so going back for them is fine.
                 .retraced(chasing == null && task != Task.FOLLOW ? trail.cells() : Set.of())
@@ -627,8 +635,7 @@ final class Navigator {
         // Near enough to a corner counts, when the way on from here is clear.
         boolean rounding = flat < 0.8 && index + 1 < path.size() && path.get(index + 1).y() == to.y()
                 && Pathfinder.straightWalk(grid, player.getX(), player.getZ(), path.get(index + 1));
-        boolean level = feet.y() == to.y()
-                || (player.isInWater() && Math.abs(player.getY() - to.y()) < 0.9);
+        boolean level = player.isInWater() ? Math.abs(player.getY() - to.y()) < 0.9 : feet.y() == to.y();
         if ((flat < 0.35 || rounding) && level) {
             index++;
             stuckTicks = 0;
