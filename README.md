@@ -84,7 +84,7 @@ A vein it gives up on is not picked again until you restart mining.
 
 ## How it gets there
 - Digging and placing are priced together: digging by real mining time with your tools, placing as dearer
-  (more so below 16 blocks). It walks if that is reasonably short, and otherwise takes the cheaper of the two.
+  (more so below 8 blocks). It takes the cheaper route, can lay a block and step up onto it, and digs back down its own pillars.
 - The status line says when a route involves digging or building.
 - With nothing in range it looks for caves and ravines, then tunnels at the ore's common height
   (diamond and redstone -54, gold -16, lapis 0, ancient debris 15, iron 16, copper 48; coal and emerald

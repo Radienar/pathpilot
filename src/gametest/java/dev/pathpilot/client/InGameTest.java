@@ -53,6 +53,7 @@ public class InGameTest implements FabricClientGameTest {
                 give("cobblestone 64");
                 set(6, 7, 0, "iron_ore");
                 start(nav -> nav.mine(Blocks.IRON_ORE));
+                // Up to the ore, and back down to where the drop fell.
                 return until(mc -> has(mc, "raw_iron"), 1200);
             });
 
@@ -247,12 +248,11 @@ public class InGameTest implements FabricClientGameTest {
 
             scenario("switches to a much closer ore that turns up", () -> {
                 give("iron_pickaxe 1");
-                set(45, 0, 0, "iron_ore");
+                set(60, 0, 0, "iron_ore");
                 start(nav -> nav.mine(Blocks.IRON_ORE));
-                context.waitTicks(30);
-                command("execute at @p run setblock ~-7 ~ ~5 minecraft:iron_ore");
+                command("execute at @p run setblock ~3 ~ ~8 minecraft:iron_ore");
                 return until(mc -> has(mc, "raw_iron"), 900)
-                        && context.computeOnClient(mc -> !gone(mc, 45, 0, 0));
+                        && context.computeOnClient(mc -> !gone(mc, 60, 0, 0));
             });
         }
         if (!failures.isEmpty()) throw new AssertionError("Failed in game: " + failures);

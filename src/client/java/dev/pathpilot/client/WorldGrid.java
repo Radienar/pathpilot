@@ -82,7 +82,16 @@ final class WorldGrid implements Grid {
 
     /** Never break containers, unbreakable blocks, or blocks holding back liquid or gravel. */
     boolean safeToBreak(Pos p) {
-        if (!loaded(p) || PLACED.contains(p)) return false;
+        return !PLACED.contains(p) && breakable(p);
+    }
+
+    boolean placedByUs(Pos p) { return PLACED.contains(p) && breakable(p); }
+
+    @Override
+    public double ownCost(Pos p) { return placedByUs(p) ? miningCost(p) : Double.POSITIVE_INFINITY; }
+
+    private boolean breakable(Pos p) {
+        if (!loaded(p)) return false;
         BlockState s = state(p);
         if (s.hasBlockEntity() || s.getDestroySpeed(level, toBlock(p)) < 0) return false;
         if (state(p.up()).getBlock() instanceof FallingBlock) return false;
@@ -108,7 +117,10 @@ final class WorldGrid implements Grid {
 
     @Override
     public double breakCost(Pos p) {
-        if (!safeToBreak(p)) return Double.POSITIVE_INFINITY;
+        return safeToBreak(p) ? miningCost(p) : Double.POSITIVE_INFINITY;
+    }
+
+    private double miningCost(Pos p) {
         BlockState s = state(p);
         var player = Minecraft.getInstance().player;
         float speed = 1;

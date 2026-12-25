@@ -26,6 +26,9 @@ public interface Grid {
     /** True for blocks that hurt: lava, fire, cactus and the like. */
     default boolean hazard(Pos p) { return false; }
 
+    /** Cost of taking back a block we placed ourselves, to climb down off it; infinity for anything else. */
+    default double ownCost(Pos p) { return Double.POSITIVE_INFINITY; }
+
     /** Extra cost of breaking a SOLID cell, or infinity if it must not be broken. */
     double breakCost(Pos p);
 }

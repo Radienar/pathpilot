@@ -371,6 +371,16 @@ public class PathfinderTest {
         check("picks a near ore that needs building over a far one", r.complete()
                 && targets.from(r.path().get(r.path().size() - 1)).equals(new Pos(6, 5, 0)));
 
+        g = new Flat() {
+            public double ownCost(Pos p) {
+                return p.x() == 0 && p.z() == 0 && p.y() >= 0 ? 2 : Double.POSITIVE_INFINITY;
+            }
+        };
+        for (int y = 0; y < 6; y++) g.set(0, y, 0, Grid.Cell.SOLID);
+        r = new Pathfinder(g, false, 64, false).find(new Pos(0, 6, 0), Goal.block(new Pos(3, 0, 0)), 30000, 2000);
+        check("takes its own pillar down rather than being stuck on it", r.complete()
+                && r.path().stream().allMatch(p -> p.x() <= 3 && (p.y() == 0 || p.x() == 0 || p.y() < 4)));
+
         System.exit(failures == 0 ? 0 : 1);
     }
 }

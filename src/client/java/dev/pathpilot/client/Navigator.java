@@ -671,7 +671,9 @@ final class Navigator {
         for (int y = Math.max(to.y(), from.y()) + 1; y >= to.y(); y--) needed.add(new Pos(to.x(), y, to.z()));
         for (Pos p : needed) {
             if (grid.cell(p) == Cell.SOLID) {
-                if (!mayDig() || !grid.safeToBreak(p) || ++miningTicks > 400) {
+                // Straight down through a block of ours is how we get off a pillar.
+                boolean ownStep = p.equals(to) && to.x() == from.x() && to.z() == from.z() && grid.placedByUs(p);
+                if (!(ownStep || mayDig() && grid.safeToBreak(p)) || ++miningTicks > 400) {
                     blockages.put(to, ticks + 600);
                     path = previousRoute = List.of();
                     miningTicks = 0;
@@ -846,7 +848,7 @@ final class Navigator {
             skip();
             return true;
         }
-        if (!veinStarted && ticks % 100 == 0 && mc.player.onGround() && blocking(mineTarget) != null) {
+        if (!veinStarted && ticks % 40 == 0 && mc.player.onGround() && blocking(mineTarget) != null) {
             reconsider(grid, feet);
             if (mineTarget == null) return true;
         }

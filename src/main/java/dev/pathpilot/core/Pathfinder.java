@@ -297,7 +297,9 @@ public final class Pathfinder {
         if (grid.cell(below) == Cell.WATER) out.accept(below, travel(below));
 
         // Dig straight down one block, only onto something safe.
-        double dig = clear(below);
+        // Our own blocks may be taken back this way, or a pillar would be a place with no way down.
+        double own = grid.ownCost(below);
+        double dig = own < NO ? own : clear(below);
         if (grid.cell(below) == Cell.SOLID && dig < NO && supported(below)) out.accept(below, 1 + dig);
     }
 
