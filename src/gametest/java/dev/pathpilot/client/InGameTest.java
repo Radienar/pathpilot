@@ -194,6 +194,43 @@ public class InGameTest implements FabricClientGameTest {
                 start(nav -> nav.mine(Blocks.IRON_ORE));
                 return until(mc -> has(mc, "raw_iron"), 900);
             });
+
+            scenario("takes the near ore up high before the far one on the ground", () -> {
+                give("iron_pickaxe 1");
+                give("cobblestone 64");
+                set(6, 5, 0, "iron_ore");
+                fill(-24, 0, -1, -22, 1, 1, "iron_ore");
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                return until(mc -> gone(mc, 6, 5, 0) || gone(mc, -22, 0, 0), 900)
+                        && context.computeOnClient(mc -> gone(mc, 6, 5, 0));
+            });
+
+            scenario("takes the closest of several ores first", () -> {
+                give("iron_pickaxe 1");
+                set(7, 0, 0, "iron_ore");
+                fill(-18, 0, -2, -16, 2, 2, "iron_ore");
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                return until(mc -> gone(mc, 7, 0, 0) || has(mc, "raw_iron"), 600)
+                        && context.computeOnClient(mc -> gone(mc, 7, 0, 0));
+            });
+
+            scenario("builds onto a high ledge instead of going the long way", () -> {
+                give("iron_pickaxe 1");
+                give("cobblestone 64");
+                fill(6, 0, -10, 9, 2, 10, "obsidian");
+                set(8, 3, 0, "iron_ore");
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                return until(mc -> has(mc, "raw_iron"), 900);
+            });
+
+            scenario("bridges to an ore on a floating island", () -> {
+                give("iron_pickaxe 1");
+                give("cobblestone 64");
+                fill(12, 6, -1, 14, 6, 1, "obsidian");
+                set(13, 7, 0, "iron_ore");
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                return until(mc -> has(mc, "raw_iron"), 1500);
+            });
         }
         if (!failures.isEmpty()) throw new AssertionError("Failed in game: " + failures);
     }
@@ -261,6 +298,11 @@ public class InGameTest implements FabricClientGameTest {
             }
         }
         return false;
+    }
+
+    /** Whether the ore that was put here has been mined. */
+    private boolean gone(Minecraft mc, int x, int y, int z) {
+        return !mc.level.getBlockState(base.offset(x, y, z)).is(Blocks.IRON_ORE);
     }
 
     private static boolean has(Minecraft mc, String item) {
