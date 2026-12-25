@@ -16,6 +16,29 @@ jobs:
           gradle-version: 9.8.0
       - run: gradle build
       - name: Publish the jar as a direct download
+        if: github.ref == 'refs/heads/mc-1.21.11'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "build-${{ github.run_number }}" build/libs/pathpilot-0.13.0-mc1.21.11.jar --title "PathPilot for Minecraft 1.21.11 (build ${{ github.run_number }})" --notes "Put this jar and Fabric API in your mods folder."
+
+  ingame:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.8.0
+      - run: sudo apt-get update && sudo apt-get install -y xvfb mesa-vulkan-drivers libgl1-mesa-dri
+      - run: gradle inGameTest
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ingame-screenshots-and-logs
+          path: |
+            build/run/**/screenshots
+            build/run/**/logs

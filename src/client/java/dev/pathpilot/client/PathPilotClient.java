@@ -9,6 +9,9 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.resources.Identifier;
 
 public final class PathPilotClient implements ClientModInitializer {
+    /** The running navigator, for the in-game tests. */
+    static Navigator active;
+
     @Override
     public void onInitializeClient() {
         KeyMapping.Category category =
@@ -24,7 +27,7 @@ public final class PathPilotClient implements ClientModInitializer {
             if (nav[0] != null) nav[0].camera.frame();
         });
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
-            if (nav[0] == null) nav[0] = new Navigator();
+            if (nav[0] == null) nav[0] = active = new Navigator();
             if (world[0] != mc.level) {
                 nav[0].stop(null);
                 nav[0].home = null; // coordinates don't carry between worlds

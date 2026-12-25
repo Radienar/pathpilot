@@ -71,6 +71,21 @@ public final class Pathfinder {
         return this;
     }
 
+    private List<Danger> zones = List.of();
+
+    /** Areas routes must not go into. A route that starts inside one may only head out of it. */
+    public Pathfinder avoiding(List<Danger> areas) {
+        zones = areas;
+        return this;
+    }
+
+    private boolean forbidden(Pos from, Pos to) {
+        for (Danger zone : zones) {
+            if (zone.entering(from, to)) return true;
+        }
+        return false;
+    }
+
     private double penalty(Node node, Pos next) {
         double extra = caution(next);
         if (walked.contains(next)) extra += RETRACE_COST;
@@ -160,6 +175,7 @@ public final class Pathfinder {
                 }
             }
             neighbours(node.pos, (next, step) -> {
+                if (forbidden(node.pos, next)) return;
                 double cost = node.cost + step * (previous.contains(next) ? 0.85 : 1) + penalty(node, next) + turning(node, next);
                 if (cost < best.getOrDefault(next, NO)) {
                     best.put(next, cost);
@@ -168,6 +184,7 @@ public final class Pathfinder {
             });
             if (node.placed < blocks) {
                 building(node, (next, step) -> {
+                    if (forbidden(node.pos, next)) return;
                     double cost = node.cost + step + penalty(node, next);
                     if (cost < best.getOrDefault(next, NO)) {
                         best.put(next, cost);

@@ -89,6 +89,13 @@ final class Supplies {
         return 8;
     }
 
+    static boolean has(LocalPlayer player, Predicate<ItemStack> wanted) {
+        for (int i = 0; i < 36; i++) {
+            if (wanted.test(player.getInventory().getItem(i))) return true;
+        }
+        return false;
+    }
+
     /** Asks for a matching item in hand. False if the player has none at all. */
     static boolean hold(Minecraft mc, Predicate<ItemStack> wanted) {
         if (wanted.test(mc.player.getMainHandItem())) return true;

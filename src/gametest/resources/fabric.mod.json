@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "pathpilot-test",
+  "version": "1.0.0",
+  "name": "PathPilot in-game tests",
+  "environment": "client",
+  "entrypoints": { "fabric-client-gametest": ["dev.pathpilot.client.InGameTest"] }
+}

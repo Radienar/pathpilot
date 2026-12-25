@@ -1,5 +1,6 @@
 package dev.pathpilot.client;
 
+import dev.pathpilot.core.Danger;
 import dev.pathpilot.core.Goal;
 import dev.pathpilot.core.Ores;
 import dev.pathpilot.core.Trail;
@@ -33,7 +34,13 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -63,6 +70,9 @@ final class Navigator {
     final Camera camera = new Camera();
     private final Survival survival = new Survival(this);
     private boolean defending;
+    private final Kit kit = new Kit(this);
+    private List<Danger> zones = List.of();
+    private int knownZones, blocked, noRoom;
     private Pos cave;
     private final List<Pos> visitedCaves = new ArrayList<>();
     private int caveFails, pause, junkTurn;
@@ -70,6 +80,7 @@ final class Navigator {
     private final Crafter crafter = new Crafter();
     private final Loot loot = new Loot();
     private String pickaxe;
+    private boolean noSpare;
     private float throwYaw;
     Pos home;
     final Builder builder = new Builder(this);
@@ -136,6 +147,29 @@ final class Navigator {
         origin = new Pos(mc.player.blockPosition().getX(), mc.player.blockPosition().getY(),
                 mc.player.blockPosition().getZ());
         spiral = new Spiral();
+        List<String> missing = kit.missing();
+        if (!missing.isEmpty()) say("Heads up, you're not carrying " + String.join(", ", missing) + ".");
+    }
+
+    /** True inside the reach of a spawner or shrieker. */
+    boolean dangerous(Pos p) {
+        for (Danger zone : zones) {
+            if (zone.contains(p)) return true;
+        }
+        return false;
+    }
+
+    private void scanHazards() {
+        List<Danger> found = Hazards.scan();
+        // A place the player asked to be taken to is not off limits.
+        if (task == Task.GOTO) found.removeIf(zone -> zone.contains(destination));
+        if (found.size() > knownZones) {
+            say("Spawner or shrieker nearby: keeping away from it.");
+            path = previousRoute = List.of();
+        }
+        knownZones = found.size();
+        zones = found;
+        survival.avoid(found);
     }
 
     void build(dev.pathpilot.core.Schematic schematic, Pos origin, boolean clear, boolean clearingOnly) {
@@ -212,6 +246,10 @@ final class Navigator {
         index = ticks = stuckTicks = miningTicks = replans = 0;
         bestGoalEstimate = Double.MAX_VALUE;
         survival.reset();
+        survival.avoid(List.of());
+        kit.reset();
+        zones = List.of();
+        knownZones = blocked = noRoom = 0;
         defending = false;
         cave = null;
         visitedCaves.clear();
@@ -220,6 +258,7 @@ final class Navigator {
         crafter.cancel();
         loot.reset();
         pickaxe = null;
+        noSpare = false;
         WorldGrid.PLACED.clear();
         WorldGrid.JUNK.clear();
         WorldGrid.UNPLACEABLE.clear();
@@ -304,8 +343,11 @@ final class Navigator {
         if (task != Task.BUILD && task != Task.FOLLOW && (player.onGround() || player.isInWater()) && trail.visit(feet)) {
             breakLoop(feet);
         }
+        if (task != Task.BUILD && ticks % 40 == 1) scanHazards();
+        if (!crafter.busy()) kit.equip();
         if (craftTick(grid, feet)) return;
         if (autoEat && eat(player)) return;
+        if (task == Task.MINE && kit.light(grid, feet)) return;
         if (dropJunk && task != Task.BUILD && junkTick(player)) return;
 
         if (task == Task.MINE && mineTick(grid, feet)) return;
@@ -386,30 +428,39 @@ final class Navigator {
             if (state == Crafter.State.FAILED) {
                 say("Couldn't craft a new pickaxe.");
                 pickaxe = null;
+                noSpare = true;
             }
             path = List.of();
             return true;
         }
         if (task != Task.MINE || ticks % 10 != 0) return false;
-        String held = null;
+        String held = null, worn = null;
         for (int i = 0; i < 36; i++) {
             String name = Crafter.id(mc.player.getInventory().getItem(i));
             if (name.endsWith("_pickaxe")) {
+                ItemStack stack = mc.player.getInventory().getItem(i);
+                // One on its last legs no longer counts, so a replacement is made while it can still mine.
+                if (stack.isDamageableItem() && stack.getMaxDamage() - stack.getDamageValue() <= 8) {
+                    worn = name;
+                    continue;
+                }
                 if (name.equals(pickaxe)) return false;
                 held = name;
             }
         }
+        if (worn != null && held == null && !noSpare) pickaxe = worn;
         if (pickaxe == null || held != null) {
             pickaxe = held;
             return false;
         }
         if (!mc.player.onGround()) return false;
         if (crafter.start(pickaxe, grid, feet)) {
-            say("Pickaxe gone: crafting a new one.");
+            say("Pickaxe worn out or gone: crafting a new one.");
             return true;
         }
-        say("Pickaxe gone and not enough materials for another. Carrying on without it.");
+        say("Can't make a replacement pickaxe: not enough materials. Carrying on.");
         pickaxe = null;
+        noSpare = true;
         return false;
     }
 
@@ -476,7 +527,7 @@ final class Navigator {
         var result = new Pathfinder(grid, mayDig(), blocks, noDiving).prefer(previousRoute)
                 // Drops and follow targets are often behind us, so going back for them is fine.
                 .retraced(chasing == null && task != Task.FOLLOW ? trail.cells() : Set.of())
-                .blockages(blockages.keySet()).threats(survival.hostiles())
+                .blockages(blockages.keySet()).threats(survival.hostiles()).avoiding(zones)
                 .find(feet, goal, 30000, 40);
         double estimate = goal.estimate(feet);
         // A new destination restarts the clock, as does getting closer.
@@ -672,6 +723,10 @@ final class Navigator {
         }
         // What we are mining for is picked up straight away; other drops between targets.
         Pos drop = loot.next(feet, Ores.drops(family(mineBlock)), mineTarget != null);
+        if (drop != null && dangerous(drop)) {
+            loot.giveUp();
+            drop = null;
+        }
         if (drop != null) {
             if (goal == null || !drop.equals(chasing)) {
                 chasing = drop;
@@ -800,7 +855,8 @@ final class Navigator {
      */
     private Pos nextTarget(WorldGrid grid, Pos feet) {
         if (!vein.isEmpty()) {
-            vein.removeIf(p -> !matches(grid.state(p).getBlock()) || !grid.safeToMine(p) || Goal.submerged(grid, p));
+            vein.removeIf(p -> !matches(grid.state(p).getBlock()) || !grid.safeToMine(p) || Goal.submerged(grid, p)
+                    || dangerous(p));
             if (!vein.isEmpty() && deferred.containsAll(vein)) {
                 if (veinRetries++ < 3) {
                     deferred.clear();
@@ -930,6 +986,7 @@ final class Navigator {
                     Pos p = new Pos(x, y, z);
                     if (grid.cell(p) != Cell.OPEN || grid.cell(p.up()) != Cell.OPEN
                             || grid.cell(p.down()) != Cell.SOLID) continue;
+                    if (dangerous(p)) continue;
                     double d = p.distance(feet);
                     if (d >= bestScore || visitedCaves.stream().anyMatch(v -> v.distance(p) < 24)) continue;
                     if (level != null && level < 60 && Math.abs(y - level) > 40) continue;
@@ -947,7 +1004,7 @@ final class Navigator {
 
     private boolean minable(WorldGrid grid, Pos p) {
         return !skipped.contains(p) && !abandoned.contains(p) && (allowDigging || exposed(grid, p))
-                && grid.safeToMine(p) && !Goal.submerged(grid, p);
+                && grid.safeToMine(p) && !Goal.submerged(grid, p) && !dangerous(p);
     }
 
     /**
@@ -978,7 +1035,7 @@ final class Navigator {
 
         int blocks = allowBuilding ? Supplies.countBlocks(mc.player) : 0;
         var result = new Pathfinder(grid, allowDigging, blocks, !mc.player.isUnderWater())
-                .blockages(blockages.keySet()).threats(survival.hostiles())
+                .blockages(blockages.keySet()).threats(survival.hostiles()).avoiding(zones)
                 .find(feet, mineGoal(grid, best), 20000, 60);
         if (result.complete()) {
             Pos end = result.path().get(result.path().size() - 1);
@@ -1048,6 +1105,16 @@ final class Navigator {
             return; // start once the tool is in hand
         }
 
+        // A creature's body between us and the block takes the swing instead.
+        if (mc.hitResult instanceof EntityHitResult entity && !(entity.getEntity() instanceof Enemy)) {
+            if (++blocked > 60 && p.equals(mineTarget)) {
+                blocked = 0;
+                skip();
+                return;
+            }
+        } else {
+            blocked = 0;
+        }
         boolean onIt = mc.hitResult instanceof BlockHitResult seen && seen.getType() == HitResult.Type.BLOCK
                 && seen.getBlockPos().equals(WorldGrid.toBlock(p));
         holdingKeys = true;
@@ -1108,6 +1175,22 @@ final class Navigator {
         }
         if (!Supplies.building(player.getMainHandItem())) return;
         holdingKeys = true;
+        // A block can't go where a body already is.
+        Entity occupant = occupant(to.down());
+        if (occupant != null) {
+            if (++noRoom > 40) {
+                blockages.put(to, ticks + 600);
+                path = previousRoute = List.of();
+                noRoom = 0;
+            } else if (occupant instanceof Enemy && player.getAttackStrengthScale(0) >= 0.95F
+                    && player.distanceTo(occupant) < player.entityInteractionRange()) {
+                lookAt(occupant.getBoundingBox().getCenter());
+                mc.gameMode.attack(player, occupant);
+                player.swing(InteractionHand.MAIN_HAND);
+            }
+            return;
+        }
+        noRoom = 0;
         boolean pillar = to.y() > from.y();
         BlockPos support = WorldGrid.toBlock(from.down());
         Direction face = pillar ? Direction.UP
@@ -1154,6 +1237,14 @@ final class Navigator {
         if (task != Task.BUILD) WorldGrid.PLACED.add(new Pos(to.x(), to.y() - 1, to.z()));
         player.swing(InteractionHand.MAIN_HAND);
         nextPlace = ticks + 4;
+    }
+
+    /** Another creature or vehicle whose body overlaps this block space. */
+    private Entity occupant(Pos p) {
+        for (Entity e : mc.level.getEntities(mc.player, new AABB(WorldGrid.toBlock(p)))) {
+            if (!(e instanceof ItemEntity) && e.blocksBuilding) return e;
+        }
+        return null;
     }
 
     static float yawTo(double dx, double dz) {
@@ -1213,7 +1304,7 @@ final class Navigator {
                     if (!matches(mc.level.getBlockState(WorldGrid.toBlock(p)).getBlock())) continue;
                     if (nearest == null) nearest = p; // groups are listed nearest first
                     if (!p.equals(mineTarget)) {
-                        boolean givenUp = abandoned.contains(p) || skipped.contains(p);
+                        boolean givenUp = abandoned.contains(p) || skipped.contains(p) || dangerous(p);
                         Gizmos.cuboid(WorldGrid.toBlock(p), GizmoStyle.stroke(givenUp ? 0xFF808080 : colour))
                                 .setAlwaysOnTop();
                     }

@@ -1,0 +1,181 @@
+package dev.pathpilot.client;
+
+import dev.pathpilot.core.Pos;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Predicate;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.block.Blocks;
+
+/** Plays real situations in a flat world and reports which ones the mod handles. */
+public class InGameTest implements FabricClientGameTest {
+    private final List<String> failures = new ArrayList<>();
+    private ClientGameTestContext context;
+    private TestSingleplayerContext world;
+    /** Each scenario gets fresh ground, far from the last one. */
+    private int arena;
+    private BlockPos base;
+
+    @Override
+    public void runTest(ClientGameTestContext context) {
+        this.context = context;
+        try (TestSingleplayerContext singleplayer = context.worldBuilder().create()) {
+            world = singleplayer;
+            world.getClientWorld().waitForChunksRender();
+            command("gamerule doMobSpawning false");
+            command("difficulty normal");
+            command("time set day");
+
+            scenario("mines an ore in the open and collects it", () -> {
+                give("iron_pickaxe 1");
+                set(8, 0, 0, "iron_ore");
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                return until(mc -> has(mc, "raw_iron"), 600);
+            });
+
+            scenario("digs to a buried ore", () -> {
+                give("iron_pickaxe 1");
+                fill(5, 0, -3, 12, 4, 3, "stone");
+                set(9, 1, 0, "iron_ore");
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                return until(mc -> has(mc, "raw_iron"), 900);
+            });
+
+            scenario("builds up to a high ore", () -> {
+                give("iron_pickaxe 1");
+                give("cobblestone 64");
+                set(6, 7, 0, "iron_ore");
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                return until(mc -> has(mc, "raw_iron"), 1200);
+            });
+
+            scenario("crosses water to an ore", () -> {
+                give("iron_pickaxe 1");
+                fill(3, -3, -12, 8, -1, 12, "water");
+                set(12, 0, 0, "iron_ore");
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                return until(mc -> has(mc, "raw_iron"), 900);
+            });
+
+            scenario("kills an attacking zombie", () -> {
+                give("iron_sword 1");
+                give("iron_pickaxe 1");
+                give("shield 1");
+                set(30, 0, 0, "iron_ore");
+                summon("zombie", 7, 0, 0);
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                context.waitTicks(10);
+                return until(mc -> count(mc, EntityType.ZOMBIE) == 0 && mc.player.getHealth() > 10, 600);
+            });
+
+            scenario("survives a creeper", () -> {
+                give("iron_sword 1");
+                give("iron_pickaxe 1");
+                set(30, 0, 0, "iron_ore");
+                summon("creeper", 8, 0, 0);
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                context.waitTicks(400);
+                return context.computeOnClient(mc -> mc.player.getHealth() > 8);
+            });
+
+            scenario("stays away from a spawner", () -> {
+                give("iron_pickaxe 1");
+                set(30, 0, 0, "spawner");
+                set(28, 0, 0, "iron_ore");
+                set(-20, 0, 0, "iron_ore");
+                context.waitTicks(20);
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                double[] closest = {Double.MAX_VALUE};
+                boolean collected = until(mc -> {
+                    closest[0] = Math.min(closest[0], Math.sqrt(mc.player.blockPosition()
+                            .distSqr(base.offset(30, 0, 0))));
+                    return has(mc, "raw_iron");
+                }, 900);
+                return collected && closest[0] >= 16;
+            });
+        }
+        if (!failures.isEmpty()) throw new AssertionError("Failed in game: " + failures);
+    }
+
+    private interface Scenario {
+        boolean play();
+    }
+
+    private void scenario(String name, Scenario scenario) {
+        context.runOnClient(mc -> PathPilotClient.active.stop(null));
+        base = new BlockPos(++arena * 400, -60, 0);
+        command("tp @a " + base.getX() + " " + base.getY() + " " + base.getZ());
+        context.waitTicks(20);
+        world.getClientWorld().waitForChunksRender();
+        command("clear @a");
+        command("effect give @a minecraft:instant_health 1 10");
+        command("effect give @a minecraft:saturation 1 10");
+        command("kill @e[type=!minecraft:player]");
+        context.waitTicks(10);
+        boolean passed = scenario.play();
+        String where = context.computeOnClient(mc -> PathPilotClient.active.status() + " at "
+                + mc.player.blockPosition().subtract(base).toShortString() + ", health " + mc.player.getHealth());
+        System.out.println((passed ? "INGAME PASS " : "INGAME FAIL ") + name + " [" + where + "]");
+        context.takeScreenshot(name.replace(' ', '-'));
+        if (!passed) failures.add(name);
+        context.runOnClient(mc -> PathPilotClient.active.stop(null));
+    }
+
+    private void command(String command) {
+        world.getServer().runCommand(command);
+    }
+
+    private void give(String item) {
+        command("give @a minecraft:" + item);
+        context.waitTicks(5);
+    }
+
+    private void set(int x, int y, int z, String block) {
+        command("setblock " + (base.getX() + x) + " " + (base.getY() + y) + " " + z + " minecraft:" + block);
+    }
+
+    private void fill(int x1, int y1, int z1, int x2, int y2, int z2, String block) {
+        command("fill " + (base.getX() + x1) + " " + (base.getY() + y1) + " " + z1 + " " + (base.getX() + x2) + " "
+                + (base.getY() + y2) + " " + z2 + " minecraft:" + block);
+    }
+
+    private void summon(String mob, int x, int y, int z) {
+        command("summon minecraft:" + mob + " " + (base.getX() + x) + " " + (base.getY() + y) + " " + z
+                + " {PersistenceRequired:1b}");
+    }
+
+    private void start(java.util.function.Consumer<Navigator> task) {
+        context.waitTicks(10);
+        context.runOnClient(mc -> task.accept(PathPilotClient.active));
+    }
+
+    private boolean until(Predicate<Minecraft> done, int ticks) {
+        for (int i = 0; i < ticks; i += 5) {
+            if (context.computeOnClient(done::test)) return true;
+            context.waitTicks(5);
+        }
+        return false;
+    }
+
+    private static boolean has(Minecraft mc, String item) {
+        for (int i = 0; i < 36; i++) {
+            var stack = mc.player.getInventory().getItem(i);
+            if (BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath().equals(item)) return true;
+        }
+        return false;
+    }
+
+    private static int count(Minecraft mc, EntityType<?> type) {
+        int n = 0;
+        for (var e : mc.level.entitiesForRendering()) {
+            if (e.getType() == type && e.isAlive()) n++;
+        }
+        return n;
+    }
+}

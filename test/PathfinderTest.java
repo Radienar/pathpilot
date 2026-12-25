@@ -26,6 +26,11 @@ public class PathfinderTest {
         return new Pathfinder(g, dig).find(from, to, 20000, 2000);
     }
 
+    static Tactics.Action decide(String mob, double distance, float health, int armor, boolean shieldAiming) {
+        return Tactics.decide(new Tactics.Situation(mob, distance, health, armor, true, false, shieldAiming, 1,
+                false, shieldAiming, false));
+    }
+
     public static void main(String[] args) {
         Pos start = new Pos(0, 0, 0), end = new Pos(6, 0, 0);
 
@@ -312,6 +317,23 @@ public class PathfinderTest {
         };
         r = new Pathfinder(g, true).find(new Pos(0, 20, 0), Goal.level(40, 0, 8, 4), 60000, 4000);
         check("digs down to the wanted height", r.complete() && r.path().get(r.path().size() - 1).y() <= 10);
+
+        g = new Flat();
+        Danger spawner = new Danger(new Pos(10, 0, 0), 6);
+        r = new Pathfinder(g, false).avoiding(List.of(spawner)).find(start, Goal.block(new Pos(20, 0, 0)), 30000, 2000);
+        check("routes round a spawner", r.complete() && r.path().stream().noneMatch(spawner::contains));
+        r = new Pathfinder(g, false).avoiding(List.of(spawner)).find(new Pos(8, 0, 0), Goal.block(start), 30000, 2000);
+        check("can leave a spawner zone it starts in", r.complete());
+
+        check("leaves neutral mobs alone", decide("enderman", 3, 20, 0, false) == Tactics.Action.IGNORE);
+        check("retreats from a warden", decide("warden", 10, 20, 0, false) == Tactics.Action.RETREAT);
+        check("retreats when badly hurt", decide("zombie", 3, 6, 0, false) == Tactics.Action.RETREAT);
+        check("hits a creeper and backs off", decide("creeper", 3, 20, 0, false) == Tactics.Action.HIT_AND_BACK);
+        check("blocks an aiming skeleton", decide("skeleton", 8, 20, 0, true) == Tactics.Action.BLOCK);
+        check("outnumbered means a narrow spot", Tactics.decide(new Tactics.Situation("zombie", 3, 20, 0, true,
+                false, false, 3, false, false, false)) == Tactics.Action.CHOKE);
+        check("flees a swelling creeper", Tactics.decide(new Tactics.Situation("creeper", 3, 20, 20, true,
+                true, true, 1, true, false, false)) == Tactics.Action.RETREAT);
 
         System.exit(failures == 0 ? 0 : 1);
     }
