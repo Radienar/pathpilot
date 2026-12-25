@@ -142,6 +142,11 @@ final class Navigator {
 
     void mine(Block block) {
         reset();
+        if (!mc.player.hasInfiniteMaterials() && !canHarvest(block)) {
+            say("Nothing you carry can mine " + BuiltInRegistries.BLOCK.getKey(block).getPath()
+                    + ": it would drop nothing. Get the right tool first.");
+            return;
+        }
         task = Task.MINE;
         mineBlock = block;
         origin = new Pos(mc.player.blockPosition().getX(), mc.player.blockPosition().getY(),
@@ -149,6 +154,46 @@ final class Navigator {
         spiral = new Spiral();
         List<String> missing = kit.missing();
         if (!missing.isEmpty()) say("Heads up, you're not carrying " + String.join(", ", missing) + ".");
+    }
+
+    private boolean canHarvest(Block block) {
+        var state = block.defaultBlockState();
+        return !state.requiresCorrectToolForDrops()
+                || Supplies.has(mc.player, stack -> stack.isCorrectToolForDrops(state));
+    }
+
+    /** Room in the inventory for what is being mined. */
+    private boolean roomForDrops() {
+        Set<String> wanted = Ores.drops(family(mineBlock));
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = mc.player.getInventory().getItem(i);
+            if (stack.isEmpty() || wanted.contains(Crafter.id(stack)) && stack.getCount() < stack.getMaxStackSize()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Knowing when to call it a day: carrying on would waste ore or get us killed. */
+    private boolean mustTurnBack(LocalPlayer player) {
+        if (ticks % 20 != 0 || chasing != null) return false;
+        String why = null;
+        if (!player.hasInfiniteMaterials() && !canHarvest(mineBlock)) {
+            why = "No tool left that can mine this.";
+        } else if (!roomForDrops() && loot.junkSlot() < 0) {
+            why = "Inventory full.";
+        } else if (player.getFoodData().getFoodLevel() <= 6 && !Supplies.has(player, Supplies::food)) {
+            why = "Out of food.";
+        }
+        if (why == null) return false;
+        Pos refuge = home;
+        if (refuge == null) {
+            stop("Stopped: " + why);
+        } else {
+            goTo(refuge);
+            say(why + " Heading home.");
+        }
+        return true;
     }
 
     /** True inside the reach of a spawner or shrieker. */
@@ -354,6 +399,7 @@ final class Navigator {
         if (task != Task.BUILD && ticks % 40 == 1) scanHazards();
         if (!crafter.busy()) kit.equip();
         if (craftTick(grid, feet)) return;
+        if (task == Task.MINE && mustTurnBack(player)) return;
         if (autoEat && eat(player)) return;
         if (task == Task.MINE && kit.light(grid, feet)) return;
         if (dropJunk && task != Task.BUILD && junkTick(player)) return;
@@ -406,6 +452,7 @@ final class Navigator {
     }
 
     private void abandonVein(String why) {
+        LOG.info("Abandoning vein at {}: {}", mineTarget, why);
         abandoned.addAll(vein);
         if (mineTarget != null) abandoned.add(mineTarget);
         vein.clear();
@@ -544,6 +591,10 @@ final class Navigator {
             lastProgress = ticks;
         }
         boolean stalled = task != Task.FOLLOW && ticks - lastProgress > 400;
+        if (result.path().size() < 2 || stalled || !result.complete()) {
+            LOG.info("Plan from {}: {} steps, complete {}, stalled {}, path {}", feet, result.path().size(),
+                    result.complete(), stalled, result.path().stream().limit(8).toList());
+        }
         if (result.path().size() < 2 || stalled) {
             if (task == Task.MINE) {
                 if (chasing != null) {
@@ -836,6 +887,10 @@ final class Navigator {
     }
 
     private void skip() {
+        LOG.info("Skipping {} from {} (in water: {}, goal reached: {}, digging ticks: {})", mineTarget,
+                mc.player.blockPosition().toShortString(), mc.player.isInWater(),
+                goal != null && goal.reached(new Pos(mc.player.getBlockX(), mc.player.getBlockY(),
+                        mc.player.getBlockZ())), miningTicks);
         (vein.contains(mineTarget) ? deferred : skipped).add(mineTarget);
         mineTarget = null;
         goal = null;

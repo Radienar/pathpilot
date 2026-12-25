@@ -161,13 +161,19 @@ final class Survival {
             case CHOKE -> {
                 if (choke == null) choke = narrowSpot(grid, feet);
                 if (choke != null && !feet.equals(choke) && follow(grid, feet, Goal.block(choke))) return true;
-                return strike(grid, feet, mob, there, false);
+                // With no narrow spot about, keep backing away and hitting so they can't surround us.
+                return strike(grid, feet, mob, there, choke == null);
+            }
+            case BRACE -> {
+                face(mob);
+                nav.press(mc.options.keyUse);
+                return true;
             }
             case SHOOT -> {
                 return shoot(mob);
             }
             case BLOCK -> {
-                Supplies.hold(mc, Survival::weapon);
+                arm();
                 face(mob);
                 nav.press(mc.options.keyUse);
                 if (ahead(grid, feet, mob, 1)) nav.press(mc.options.keyUp);
@@ -187,7 +193,7 @@ final class Survival {
             nav.press(mc.options.keyUse);
             return true;
         }
-        return Supplies.hold(mc, Survival::weapon) && strike(grid, feet, mob, there, false);
+        return arm() && strike(grid, feet, mob, there, false);
     }
 
     private void face(LivingEntity mob) {
@@ -211,7 +217,7 @@ final class Survival {
      */
     private boolean strike(WorldGrid grid, Pos feet, LivingEntity mob, Pos there, boolean giveGround) {
         LocalPlayer player = mc.player;
-        if (!Supplies.hold(mc, Survival::weapon)) return retreat(grid, feet, mob, there);
+        if (!arm()) return retreat(grid, feet, mob, there);
         double reach = player.entityInteractionRange(), distance = reachTo(mob);
         if (distance > reach + 0.5) return follow(grid, feet, Goal.near(there, 2)) || retreat(grid, feet, mob, there);
         face(mob);
@@ -269,6 +275,29 @@ final class Survival {
             }
         }
         return best;
+    }
+
+    private static final List<String> TIERS = List.of("wooden", "golden", "stone", "copper", "iron", "diamond",
+            "netherite");
+
+    /** Takes the best sword or axe in hand. False if there is none. */
+    private boolean arm() {
+        ItemStack best = null;
+        int bestRank = -1;
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = mc.player.getInventory().getItem(i);
+            if (!weapon(stack)) continue;
+            String name = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
+            // Better material first; a sword over an axe of the same, as it recharges faster.
+            int rank = TIERS.indexOf(name.substring(0, name.indexOf('_'))) * 2 + (name.endsWith("_sword") ? 1 : 0);
+            if (rank > bestRank) {
+                best = stack;
+                bestRank = rank;
+            }
+        }
+        if (best == null) return false;
+        ItemStack chosen = best;
+        return Supplies.hold(mc, stack -> ItemStack.isSameItemSameComponents(stack, chosen));
     }
 
     private static boolean weapon(ItemStack stack) {

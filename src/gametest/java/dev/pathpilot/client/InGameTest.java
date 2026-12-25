@@ -141,6 +141,50 @@ public class InGameTest implements FabricClientGameTest {
                 }, 900);
                 return collected && closest[0] >= 16;
             });
+
+            scenario("won't waste an ore with the wrong pickaxe", () -> {
+                give("wooden_pickaxe 1");
+                set(6, 0, 0, "diamond_ore");
+                start(nav -> nav.mine(Blocks.DIAMOND_ORE));
+                context.waitTicks(100);
+                return context.computeOnClient(mc -> mc.level.getBlockState(base.offset(6, 0, 0))
+                        .is(Blocks.DIAMOND_ORE));
+            });
+
+            scenario("goes home when the inventory is full", () -> {
+                give("iron_pickaxe 1");
+                give("dirt 2240");
+                set(14, 0, 0, "iron_ore");
+                context.waitTicks(10);
+                context.runOnClient(mc -> {
+                    PathPilotClient.active.mine(Blocks.IRON_ORE);
+                    PathPilotClient.active.home = new Pos(base.getX() - 8, base.getY(), base.getZ());
+                });
+                return until(mc -> mc.player.blockPosition().distSqr(base.offset(-8, 0, 0)) <= 2, 400)
+                        && context.computeOnClient(mc -> mc.level.getBlockState(base.offset(14, 0, 0))
+                                .is(Blocks.IRON_ORE));
+            });
+
+            scenario("braces behind a shield when a creeper goes off", () -> {
+                give("iron_pickaxe 1");
+                give("iron_sword 1");
+                give("shield 1");
+                set(30, 0, 0, "iron_ore");
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                context.waitTicks(40);
+                command("execute at @p run summon minecraft:creeper ~3 ~ ~ {ignited:1b}");
+                context.waitTicks(60);
+                return context.computeOnClient(mc -> mc.player.getHealth() > 16);
+            });
+
+            scenario("leaves an enderman alone", () -> {
+                give("iron_pickaxe 1");
+                set(16, 0, 0, "iron_ore");
+                summon("enderman", 10, 0, 1);
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                return until(mc -> has(mc, "raw_iron"), 600)
+                        && context.computeOnClient(mc -> mc.player.getHealth() >= 20);
+            });
         }
         if (!failures.isEmpty()) throw new AssertionError("Failed in game: " + failures);
     }
@@ -201,6 +245,11 @@ public class InGameTest implements FabricClientGameTest {
         for (int i = 0; i < ticks; i += 5) {
             if (context.computeOnClient(done::test)) return true;
             context.waitTicks(5);
+            // A running commentary, so that a failure can be understood from the log.
+            if (i % 40 == 0) {
+                System.out.println("INGAME AT " + context.computeOnClient(mc -> PathPilotClient.active.status()
+                        + " " + mc.player.position().subtract(base.getX(), base.getY(), base.getZ())));
+            }
         }
         return false;
     }

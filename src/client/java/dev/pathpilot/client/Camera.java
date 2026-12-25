@@ -3,6 +3,8 @@ package dev.pathpilot.client;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.monster.EnderMan;
+import net.minecraft.world.phys.Vec3;
 
 /** Turns the view smoothly, a little every frame, instead of snapping once per tick. */
 final class Camera {
@@ -30,6 +32,17 @@ final class Camera {
         return Math.abs(Mth.wrapDegrees(yaw - player.getYRot())) <= degrees;
     }
 
+    private static boolean wouldStare(Minecraft mc, LocalPlayer player, float yaw, float pitch) {
+        for (var entity : mc.level.entitiesForRendering()) {
+            if (!(entity instanceof EnderMan enderman) || enderman.isCreepy() || player.distanceTo(enderman) > 40) {
+                continue;
+            }
+            var to = enderman.getEyePosition().subtract(player.getEyePosition());
+            if (to.normalize().dot(Vec3.directionFromRotation(pitch, yaw)) > 0.985) return true;
+        }
+        return false;
+    }
+
     void frame() {
         long now = System.nanoTime();
         double seconds = Math.min(0.05, (now - last) / 1e9);
@@ -37,6 +50,11 @@ final class Camera {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
         if (!active || player == null || mc.screen != null) return;
+        float yaw = this.yaw, pitch = this.pitch;
+        // Meeting an enderman's eyes provokes it, so keep the head down when one is in view.
+        if (wouldStare(mc, player, yaw, pitch) || wouldStare(mc, player, player.getYRot(), player.getXRot())) {
+            pitch = 60;
+        }
         double blend = 1 - Math.exp(-ease * seconds), limit = MAX_SPEED * seconds;
         double turn = Mth.wrapDegrees(yaw - player.getYRot()) * blend;
         double tilt = (pitch - player.getXRot()) * blend;

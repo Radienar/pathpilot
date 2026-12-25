@@ -332,8 +332,10 @@ public class PathfinderTest {
         check("blocks an aiming skeleton", decide("skeleton", 8, 20, 0, true) == Tactics.Action.BLOCK);
         check("outnumbered means a narrow spot", Tactics.decide(new Tactics.Situation("zombie", 3, 20, 0, true,
                 false, false, 3, false, false, false)) == Tactics.Action.CHOKE);
-        check("flees a swelling creeper", Tactics.decide(new Tactics.Situation("creeper", 3, 20, 20, true,
-                true, true, 1, true, false, false)) == Tactics.Action.RETREAT);
+        check("flees a swelling creeper without a shield", Tactics.decide(new Tactics.Situation("creeper", 3, 20,
+                20, true, true, false, 1, true, false, false)) == Tactics.Action.RETREAT);
+        check("braces against a creeper too close to outrun", Tactics.decide(new Tactics.Situation("creeper", 3, 6,
+                0, true, false, true, 1, true, false, false)) == Tactics.Action.BRACE);
 
         System.exit(failures == 0 ? 0 : 1);
     }

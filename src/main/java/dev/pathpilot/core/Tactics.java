@@ -13,6 +13,7 @@ public final class Tactics {
         BLOCK,      // shield raised while closing on a shooter
         SHOOT,      // bow from a distance
         CHOKE,      // outnumbered: back into a narrow spot so they come one at a time
+        BRACE,      // a creeper about to blow: face it behind a raised shield
         RETREAT     // get away and break line of sight
     }
 
@@ -49,6 +50,8 @@ public final class Tactics {
     public static Action decide(Situation s) {
         if (NEUTRAL.contains(s.mob) && !s.attackedUs) return Action.IGNORE;
         if (!s.attackedUs && s.distance > noticeRange(s.mob)) return Action.IGNORE;
+        // Too close to outrun the blast, and a shield stops it completely.
+        if (s.mob.equals("creeper") && s.swelling && s.shield && s.distance < 4.5) return Action.BRACE;
         if (FLEE.contains(s.mob) || s.health <= 8) return Action.RETREAT;
         if (BRUTES.contains(s.mob) && (s.health < 14 || s.armor < 10)) return Action.RETREAT;
 
