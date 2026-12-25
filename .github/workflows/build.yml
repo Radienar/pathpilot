@@ -34,6 +34,10 @@ jobs:
         with:
           gradle-version: 9.8.0
       - run: sudo apt-get update && sudo apt-get install -y xvfb mesa-vulkan-drivers libgl1-mesa-dri
+      # The runner draws with the CPU, so keep the picture small and light.
+      - run: |
+          mkdir -p build/run/clientGameTest
+          printf 'renderDistance:5\nsimulationDistance:5\nmaxFps:30\ngraphicsPreset:fast\nenableVsync:false\nrenderClouds:"false"\nparticles:2\n' > build/run/clientGameTest/options.txt
       - run: xvfb-run -a -s "-screen 0 1280x720x24" gradle runClientGameTest
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}

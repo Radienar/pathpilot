@@ -40,3 +40,7 @@ processResources {
 }
 
 tasks.withType(JavaCompile).configureEach { options.release = 21 }
+
+loom.runs.configureEach {
+    if (name == 'clientGameTest') vmArg '-Dfabric.client.gametest.disableNetworkSynchronizer=true'
+}
