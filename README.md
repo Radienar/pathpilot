@@ -53,6 +53,31 @@ It puts on armour, holds a shield in the off hand and uses your best sword or ax
   amethyst blocks, sculk, odd dirt types, moss, rotten flesh, poisonous potatoes, spider eyes and seeds.
 
 ## Veins and targets
+## Fighting and danger
+It puts on armour, holds a shield in the off hand and uses your best sword or axe.
+- Creepers: one hit, step back, repeat. If one is about to blow and too close to outrun, it raises the shield.
+- Skeletons and other shooters: closes in behind a raised shield, or uses a bow from range.
+- Groups: fights from a narrow spot if there is one, otherwise backs away while hitting.
+- Endermen: keeps its eyes down and leaves them alone unless they attack.
+- Warden, ghast, guardians and the like, or when badly hurt: retreats. Eats a golden apple in an emergency.
+- Escapes lava and fire, and swims up when short of air. It can still die, so watch it.
+
+## Staying out of trouble
+- It keeps out of reach of monster spawners, trial spawners and shriekers that can summon the warden, which
+  covers dungeons, mineshaft spider nests, fortresses, strongholds, trial chambers and ancient cities that have them.
+  Ores inside are shown grey. Structures with no such block (ocean monuments, outposts) are not recognised.
+- It places torches in pitch dark, and won't place a block where a creature is standing.
+- It won't mine an ore your tools can't collect. If it runs out of suitable tools, inventory space or food,
+  it goes to your home point, or stops if none is set.
+
+## Tools, drops and junk
+- If your pickaxe breaks while mining, it crafts the same kind if you carry the materials (diamond in place of
+  netherite). It uses a nearby crafting table or makes and places one.
+- It fetches drops from blocks it mined before going on.
+- Drop junk throws away only: gravel, sand, flint, calcite, clay, mud, soul sand/soil, dripstone, smooth basalt,
+  amethyst blocks, sculk, odd dirt types, moss, rotten flesh, poisonous potatoes, spider eyes and seeds.
+
+## Veins and targets
 While mining, matching blocks within 64 blocks are boxed, coloured by vein. The current target is red.
 Grey boxes are ores it has given up on. Targets are picked from the boxed veins, one vein at a time.
 A vein it gives up on is not picked again until you restart mining.

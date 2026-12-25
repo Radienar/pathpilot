@@ -19,7 +19,7 @@ jobs:
         if: github.ref == 'refs/heads/mc-1.21.11'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "build-${{ github.run_number }}" build/libs/pathpilot-0.14.0-mc1.21.11.jar --title "PathPilot for Minecraft 1.21.11 (build ${{ github.run_number }})" --notes "Put this jar and Fabric API in your mods folder."
+        run: gh release create "build-${{ github.run_number }}" build/libs/pathpilot-0.15.0-mc1.21.11.jar --title "PathPilot for Minecraft 1.21.11 (build ${{ github.run_number }})" --notes "Put this jar and Fabric API in your mods folder."
 
   ingame:
     runs-on: ubuntu-24.04

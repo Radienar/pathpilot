@@ -231,6 +231,29 @@ public class InGameTest implements FabricClientGameTest {
                 start(nav -> nav.mine(Blocks.IRON_ORE));
                 return until(mc -> has(mc, "raw_iron"), 1500);
             });
+
+            scenario("builds over a long wall instead of walking round", () -> {
+                give("iron_pickaxe 1");
+                give("cobblestone 64");
+                fill(6, 0, -9, 6, 2, 9, "obsidian");
+                set(12, 0, 0, "iron_ore");
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                double[] widest = {0};
+                return until(mc -> {
+                    widest[0] = Math.max(widest[0], Math.abs(mc.player.getZ()));
+                    return has(mc, "raw_iron");
+                }, 900) && widest[0] < 6;
+            });
+
+            scenario("switches to a much closer ore that turns up", () -> {
+                give("iron_pickaxe 1");
+                set(45, 0, 0, "iron_ore");
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                context.waitTicks(30);
+                command("execute at @p run setblock ~-7 ~ ~5 minecraft:iron_ore");
+                return until(mc -> has(mc, "raw_iron"), 900)
+                        && context.computeOnClient(mc -> !gone(mc, 45, 0, 0));
+            });
         }
         if (!failures.isEmpty()) throw new AssertionError("Failed in game: " + failures);
     }

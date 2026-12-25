@@ -216,10 +216,10 @@ public class PathfinderTest {
         check("sticks with the previous route when two are as good", followed);
 
         g = new Flat();
-        for (int z = -8; z <= 8; z++) for (int y = 0; y < 2; y++) g.set(3, y, z, Grid.Cell.SOLID);
+        for (int z = -2; z <= 2; z++) for (int y = 0; y < 2; y++) g.set(3, y, z, Grid.Cell.SOLID);
         r = new Pathfinder(g, false, 16, false).find(start, Goal.block(end), 30000, 2000);
         check("walks a short detour instead of building",
-                r.complete() && r.path().stream().anyMatch(p -> Math.abs(p.z()) >= 9)
+                r.complete() && r.path().stream().anyMatch(p -> Math.abs(p.z()) >= 3)
                         && r.path().stream().allMatch(p -> p.y() == 0));
 
         // A shallow dip: walk down into it and jump out rather than bridging over.
@@ -336,6 +336,40 @@ public class PathfinderTest {
                 20, true, true, false, 1, true, false, false)) == Tactics.Action.RETREAT);
         check("braces against a creeper too close to outrun", Tactics.decide(new Tactics.Situation("creeper", 3, 6,
                 0, true, false, true, 1, true, false, false)) == Tactics.Action.BRACE);
+
+        g = new Flat();
+        for (int z = -14; z <= 14; z++) for (int y = 0; y < 2; y++) g.set(3, y, z, Grid.Cell.SOLID);
+        r = new Pathfinder(g, false, 64, false).find(start, Goal.block(end), 30000, 2000);
+        check("builds over rather than taking the long way round", r.complete() && Pathfinder.work(g, r.path())[1] > 0
+                && r.path().stream().allMatch(p -> Math.abs(p.z()) < 3));
+
+        g = new Flat();
+        for (int z = -30; z <= 30; z++) for (int x = 2; x <= 6; x++) for (int y = 0; y < 2; y++)
+            g.set(x, y, z, Grid.Cell.SOLID);
+        r = new Pathfinder(g, false, 64, false).find(start, Goal.block(new Pos(4, 2, 0)), 30000, 2000);
+        check("places a single step to get up a ledge", r.complete() && Pathfinder.work(g, r.path())[1] == 1);
+
+        g = new Flat();
+        for (int z = -30; z <= 30; z++) g.set(3, -1, z, Grid.Cell.OPEN);
+        r = new Pathfinder(g, false, 64, false).find(start, Goal.block(end), 30000, 2000);
+        check("hops down and up a shallow ditch rather than bridging", r.complete()
+                && Pathfinder.work(g, r.path())[1] == 0);
+
+        g = new Flat();
+        g.set(7, 0, 0, Grid.Cell.SOLID);
+        for (int y = 0; y < 3; y++) g.set(-18, y, 0, Grid.Cell.SOLID);
+        Targets targets = new Targets(g, List.of(new Pos(-18, 0, 0), new Pos(7, 0, 0)), (p, o) -> true);
+        r = new Pathfinder(g, true).exact().find(start, targets, 40000, 2000);
+        check("picks the closest of several ores", r.complete()
+                && targets.from(r.path().get(r.path().size() - 1)).equals(new Pos(7, 0, 0)));
+
+        g = new Flat();
+        g.set(6, 5, 0, Grid.Cell.SOLID);
+        g.set(-22, 0, 0, Grid.Cell.SOLID);
+        targets = new Targets(g, List.of(new Pos(-22, 0, 0), new Pos(6, 5, 0)), (p, o) -> true);
+        r = new Pathfinder(g, true, 64, false).exact().find(start, targets, 40000, 2000);
+        check("picks a near ore that needs building over a far one", r.complete()
+                && targets.from(r.path().get(r.path().size() - 1)).equals(new Pos(6, 5, 0)));
 
         System.exit(failures == 0 ? 0 : 1);
     }

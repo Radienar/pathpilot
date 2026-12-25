@@ -3,6 +3,7 @@ package dev.pathpilot.client;
 import dev.pathpilot.core.Danger;
 import dev.pathpilot.core.Goal;
 import dev.pathpilot.core.Ores;
+import dev.pathpilot.core.Targets;
 import dev.pathpilot.core.Trail;
 import dev.pathpilot.core.Grid.Cell;
 import dev.pathpilot.core.Pathfinder;
@@ -73,6 +74,8 @@ final class Navigator {
     private final Kit kit = new Kit(this);
     private List<Danger> zones = List.of();
     private int knownZones, blocked, noRoom;
+    private double pickCost;
+    private int forgiveAt;
     private Pos cave;
     private final List<Pos> visitedCaves = new ArrayList<>();
     private int caveFails, pause, junkTurn;
@@ -297,6 +300,7 @@ final class Navigator {
         kit.reset();
         zones = List.of();
         knownZones = blocked = noRoom = 0;
+        forgiveAt = 0;
         defending = false;
         cave = null;
         visitedCaves.clear();
@@ -842,6 +846,23 @@ final class Navigator {
             skip();
             return true;
         }
+        if (!veinStarted && ticks % 100 == 0 && mc.player.onGround() && blocking(mineTarget) != null) {
+            reconsider(grid, feet);
+            if (mineTarget == null) return true;
+        }
+        // An ore already within arm's reach is taken on the spot, whichever vein it belongs to.
+        if (mc.player.onGround() && blocking(mineTarget) != null) {
+            Pos handy = veins.stream().flatMap(List::stream)
+                    .filter(p -> p.distance(feet) <= 5 && matches(grid.state(p).getBlock()) && minable(grid, p)
+                            && !(above(feet, p) && !Goal.safeBelow(grid, p)) && blocking(p) == null)
+                    .findFirst().orElse(null);
+            if (handy != null) {
+                mineTarget = handy;
+                vein.add(handy);
+                miningTicks = 0;
+                goal = veinGoal(grid);
+            }
+        }
         // Dunked on the way there: that says nothing about the ore. Keep travelling and surface.
         if (mc.player.isUnderWater()) return false;
         // A moment to look at a newly spotted block before heading off.
@@ -1084,54 +1105,69 @@ final class Navigator {
     }
 
     /**
-     * Picks from the boxed veins. Each is first ranked roughly (distance, rock in the way, climbing,
-     * whether a cave exposes it, size); the best few then share one route search, with digging and
-     * building both allowed, so the choice reflects what it really costs to get there.
+     * The cheapest ore to get to, counting walking, digging and building: every nearby candidate is given
+     * to one search, and whichever it reaches first wins.
      */
     private Pos findTarget(WorldGrid grid, Pos feet) {
         findVeins();
-        record Choice(List<Pos> blocks, double rough) {}
-        List<Choice> choices = new ArrayList<>();
-        for (List<Pos> group : veins) {
-            List<Pos> open = group.stream().filter(p -> minable(grid, p))
-                    .sorted(Comparator.comparingDouble(p -> p.distance(feet))).toList();
-            if (open.isEmpty()) continue;
-            Pos near = open.get(0);
-            double rough = near.distance(feet)
-                    + 2 * Goal.solidBetween(grid, feet.up(), near, 30)
-                    + 2 * Math.max(0, near.y() - feet.y() - 2)
-                    - (exposed(grid, near) ? 6 : 0)
-                    - Math.min(open.size(), 8);
-            choices.add(new Choice(open, rough));
+        List<Pos> open = veins.stream().flatMap(List::stream).filter(p -> minable(grid, p))
+                .sorted(Comparator.comparingDouble(p -> p.distance(feet))).limit(64).toList();
+        if (open.isEmpty()) {
+            // Nothing left but ones skipped earlier: give them another chance now and then.
+            if (!skipped.isEmpty() && ticks >= forgiveAt) {
+                forgiveAt = ticks + 600;
+                skipped.clear();
+            }
+            return null;
         }
-        if (choices.isEmpty()) return null;
-        choices.sort(Comparator.comparingDouble(Choice::rough));
-        List<Pos> best = choices.stream().limit(6)
-                .flatMap(c -> c.blocks().stream().limit(8)).toList();
-
+        Targets targets = new Targets(grid, open, (spot, ore) -> standable(grid, spot, ore));
         int blocks = allowBuilding ? Supplies.countBlocks(mc.player) : 0;
-        var result = new Pathfinder(grid, allowDigging, blocks, !mc.player.isUnderWater())
-                .blockages(blockages.keySet()).threats(survival.hostiles()).avoiding(zones)
-                .find(feet, mineGoal(grid, best), 20000, 60);
-        if (result.complete()) {
-            Pos end = result.path().get(result.path().size() - 1);
-            for (Pos p : best) {
-                if (Goal.canReach(end, p) || Goal.canSee(grid, end, p)) return p;
+        for (boolean exact : new boolean[] {true, false}) {
+            var search = new Pathfinder(grid, allowDigging, blocks, !mc.player.isUnderWater())
+                    .blockages(blockages.keySet()).threats(survival.hostiles()).avoiding(zones);
+            var result = (exact ? search.exact() : search).find(feet, targets, 40000, 60);
+            if (result.complete()) {
+                pickCost = result.cost();
+                return targets.from(result.path().get(result.path().size() - 1));
             }
         }
-        return choices.get(0).blocks().get(0);
+        // No complete route yet: head for the closest and work it out on the way.
+        pickCost = Double.MAX_VALUE;
+        return open.get(0);
+    }
+
+    /** Before the vein is started, switch if something far easier has come into view or range. */
+    private void reconsider(WorldGrid grid, Pos feet) {
+        List<Pos> current = List.copyOf(vein);
+        Set<Pos> kept = new HashSet<>(vein);
+        Pos better = findTarget(grid, feet);
+        if (better == null || kept.contains(better) || pickCost == Double.MAX_VALUE) return;
+        double newCost = pickCost;
+        int blocks = allowBuilding ? Supplies.countBlocks(mc.player) : 0;
+        var old = new Pathfinder(grid, mayDig(), blocks, !mc.player.isUnderWater()).threats(survival.hostiles())
+                .avoiding(zones).find(feet, new Targets(grid, current, (spot, ore) -> standable(grid, spot, ore)),
+                        20000, 40);
+        // Well ahead only, so we don't dither between two that are about as good.
+        if (old.complete() && (newCost > old.cost() * 0.6 || old.cost() - newCost < 6)) return;
+        LOG.info("Switching from {} to {}, which is much easier to reach", mineTarget, better);
+        vein.clear();
+        mineTarget = null;
+        goal = null;
+        path = List.of();
+        nextScan = 0;
+    }
+
+    private boolean standable(WorldGrid grid, Pos spot, Pos ore) {
+        // Not under water, not while afloat, and never on top of a block with a long drop or lava under it.
+        return grid.cell(spot.up()) != Cell.WATER
+                && !(grid.cell(spot) == Cell.WATER && grid.cell(spot.down()) == Cell.WATER)
+                && !(above(spot, ore) && !Goal.safeBelow(grid, ore));
     }
 
     /** Stand anywhere from which one of these blocks can be mined safely. */
     private Goal mineGoal(WorldGrid grid, List<Pos> ores) {
         List<Goal> goals = new ArrayList<>();
-        for (Pos ore : ores) {
-            // Never stand on top of a block that has a long drop or lava under it.
-            goals.add(Goal.mine(grid, ore, p -> grid.cell(p.up()) != Cell.WATER
-                    // Not while afloat: there is nothing to stand on to reach from.
-                    && !(grid.cell(p) == Cell.WATER && grid.cell(p.down()) == Cell.WATER)
-                    && !(above(p, ore) && !Goal.safeBelow(grid, ore))));
-        }
+        for (Pos ore : ores) goals.add(Goal.mine(grid, ore, p -> standable(grid, p, ore)));
         return Goal.any(goals);
     }
 
@@ -1274,13 +1310,24 @@ final class Navigator {
             return;
         }
         noRoom = 0;
-        boolean pillar = to.y() > from.y();
-        BlockPos support = WorldGrid.toBlock(from.down());
-        Direction face = pillar ? Direction.UP
+        boolean step = to.y() > from.y() && (to.x() != from.x() || to.z() != from.z());
+        boolean pillar = to.y() > from.y() && !step;
+        BlockPos support = WorldGrid.toBlock(step ? to.add(0, -2, 0) : from.down());
+        Direction face = pillar || step ? Direction.UP
                 : to.x() > from.x() ? Direction.EAST : to.x() < from.x() ? Direction.WEST
                 : to.z() > from.z() ? Direction.SOUTH : Direction.NORTH;
 
-        if (pillar) {
+        if (step) {
+            // Stay in our own cell, clear of where the block goes, and lay it on the ground ahead.
+            double dx = from.x() + 0.5 - player.getX(), dz = from.z() + 0.5 - player.getZ();
+            mc.options.keyShift.setDown(true);
+            if (Math.hypot(dx, dz) > 0.2) {
+                camera.look(yawTo(dx, dz), 60);
+                if (camera.facing(20)) mc.options.keyUp.setDown(true);
+                return;
+            }
+            lookAt(Vec3.atCenterOf(support).add(0, 0.5, 0));
+        } else if (pillar) {
             double dx = from.x() + 0.5 - player.getX(), dz = from.z() + 0.5 - player.getZ();
             if (Math.hypot(dx, dz) > 0.2 && player.onGround()) {
                 camera.look(yawTo(dx, dz), 60);

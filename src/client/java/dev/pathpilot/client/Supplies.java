@@ -19,7 +19,8 @@ final class Supplies {
     /** Cheap, solid blocks that don't fall. */
     private static final Set<String> BUILDING = Set.of("dirt", "cobblestone", "cobbled_deepslate", "stone",
             "deepslate", "netherrack", "andesite", "diorite", "granite", "tuff", "blackstone", "basalt",
-            "end_stone", "sandstone");
+            "end_stone", "sandstone", "red_sandstone", "mossy_cobblestone", "grass_block", "terracotta",
+            "nether_bricks");
 
     static boolean food(ItemStack stack) {
         return !stack.isEmpty() && stack.has(DataComponents.FOOD)

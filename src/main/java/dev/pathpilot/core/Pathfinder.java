@@ -12,10 +12,10 @@ public final class Pathfinder {
      * Costs are in "blocks walked" (about 4.6 ticks each). Placing uses up a block as well as time
      * (20 ticks in Baritone's settings), so it is dearer here, and dearer still when blocks run short.
      */
-    private static final double PLACE_COST = 8, SCARCE_PLACE_COST = 14;
-    private static final int SCARCE = 16;
+    private static final double PLACE_COST = 4.5, SCARCE_PLACE_COST = 7;
+    private static final int SCARCE = 8;
     /** A route this much longer than the direct distance is worth comparing with building. */
-    private static final double DETOUR_ALLOWANCE = 20;
+    private static final double DETOUR_ALLOWANCE = 3;
     private static final double RETRACE_COST = 0.6, BLOCKAGE_COST = 30, WATER_ENTRY_COST = 3;
     /**
      * Ways of judging an unfinished route. Small divisors favour cheap routes; large ones favour
@@ -25,7 +25,7 @@ public final class Pathfinder {
     private static final double MIN_PARTIAL_DISTANCE = 4;
 
     /** complete is false when the path only gets closer to the goal. */
-    public record Result(List<Pos> path, boolean complete) {}
+    public record Result(List<Pos> path, boolean complete, double cost) {}
 
     /** placed counts blocks laid so far; onPlaced means this node stands on one of them. */
     private record Node(Pos pos, Node parent, double cost, double score, int placed, boolean onPlaced) {}
@@ -50,6 +50,13 @@ public final class Pathfinder {
     }
 
     private final double placeCost;
+    private boolean exact;
+
+    /** Search thoroughly enough that the route found is the cheapest, for choosing between targets. */
+    public Pathfinder exact() {
+        exact = true;
+        return this;
+    }
     private Set<Pos> walked = Set.of(), blockages = Set.of();
     private List<Pos> threats = List.of();
 
@@ -157,14 +164,14 @@ public final class Pathfinder {
         double[] closestScore = new double[COEFFICIENTS.length];
         Arrays.fill(closest, first);
         Arrays.fill(closestScore, goal.estimate(start));
-        double weight = canDig ? 1.8 : 1;
+        double weight = canDig && !exact ? 1.8 : 1;
         long deadline = System.nanoTime() + maxMillis * 1_000_000;
         int expanded = 0;
 
         while (!open.isEmpty() && expanded++ < maxNodes && System.nanoTime() < deadline) {
             Node node = open.poll();
             if (node.cost > best.get(node.pos)) continue;
-            if (goal.reached(node.pos)) return new Search(new Result(trace(node), true), node.cost);
+            if (goal.reached(node.pos)) return new Search(new Result(trace(node), true, node.cost), node.cost);
             // For partial routes, weigh the effort spent as well as the distance left.
             double spent = node.cost - node.placed * (placeCost - 1);
             for (int i = 0; i < COEFFICIENTS.length; i++) {
@@ -201,7 +208,7 @@ public final class Pathfinder {
                 break;
             }
         }
-        return new Search(new Result(trace(partial), false), partial.cost);
+        return new Search(new Result(trace(partial), false, partial.cost), partial.cost);
     }
 
     private final Map<Pos, Double> cautions = new HashMap<>();
@@ -318,6 +325,16 @@ public final class Pathfinder {
             }
         }
         double headroom = clear(p.add(0, 2, 0));
+        // Put a block down ahead and step up onto it: how a player climbs a ledge or makes stairs.
+        if (headroom < NO && (grid.cell(p.down()) != Cell.SOLID || grid.canJumpFrom(p.down()))) {
+            for (int[] s : SIDES) {
+                Pos step = p.add(s[0], 0, s[1]), top = step.up();
+                if (grid.cell(step) == Cell.OPEN && grid.cell(step.down()) == Cell.SOLID && grid.canPlace(step)
+                        && grid.cell(top) == Cell.OPEN && grid.cell(top.up()) == Cell.OPEN) {
+                    out.accept(top, placeCost + 2 + headroom);
+                }
+            }
+        }
         if (grid.cell(p) == Cell.OPEN && grid.cell(p.up()) == Cell.OPEN && headroom < NO && grid.canPlace(p)
                 && (grid.cell(p.down()) != Cell.SOLID || grid.canJumpFrom(p.down()))) {
             out.accept(p.up(), placeCost + headroom);
