@@ -75,7 +75,7 @@ final class Navigator {
     private List<Danger> zones = List.of();
     private int knownZones, blocked, noRoom;
     private double pickCost;
-    private int forgiveAt;
+    private int forgiveAt, nextLook;
     private Pos cave;
     private final List<Pos> visitedCaves = new ArrayList<>();
     private int caveFails, pause, junkTurn;
@@ -300,7 +300,7 @@ final class Navigator {
         kit.reset();
         zones = List.of();
         knownZones = blocked = noRoom = 0;
-        forgiveAt = 0;
+        forgiveAt = nextLook = 0;
         defending = false;
         cave = null;
         visitedCaves.clear();
@@ -848,7 +848,9 @@ final class Navigator {
             skip();
             return true;
         }
-        if (!veinStarted && ticks % 40 == 0 && mc.player.onGround() && blocking(mineTarget) != null) {
+        // Every two seconds or so, at the next moment our feet are down (a sprinting player is often airborne).
+        if (!veinStarted && ticks >= nextLook && mc.player.onGround() && blocking(mineTarget) != null) {
+            nextLook = ticks + 40;
             reconsider(grid, feet);
             if (mineTarget == null) return true;
         }
