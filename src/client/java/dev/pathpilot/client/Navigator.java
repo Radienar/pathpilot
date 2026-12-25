@@ -356,6 +356,8 @@ final class Navigator {
         if (player.isUnderWater()) surfacing = 5;
         else if (surfacing > 0) surfacing--;
         drawOres();
+        // Out of our depth, keep treading water even while standing by; steering may override this.
+        if (player.isInWater() && player.getY() % 1 != 0 && deepWater(player)) press(mc.options.keyJump);
         if (task == Task.BUILD) {
             try (var scope = mc.collectPerTickGizmos()) {
                 builder.draw();
@@ -462,6 +464,14 @@ final class Navigator {
         path = List.of();
         miningTicks = 0;
         say(why);
+    }
+
+    /** Water at the chest and below the feet, so we are swimming rather than wading. */
+    private boolean deepWater(LocalPlayer player) {
+        WorldGrid grid = new WorldGrid(mc.level);
+        Pos chest = new Pos((int) Math.floor(player.getX()), (int) Math.floor(player.getY() + 0.9),
+                (int) Math.floor(player.getZ()));
+        return grid.cell(chest) == Cell.WATER && grid.cell(chest.down()) == Cell.WATER;
     }
 
     private static boolean simpleStep(WorldGrid grid, Pos to) {
@@ -1116,6 +1126,8 @@ final class Navigator {
         for (Pos ore : ores) {
             // Never stand on top of a block that has a long drop or lava under it.
             goals.add(Goal.mine(grid, ore, p -> grid.cell(p.up()) != Cell.WATER
+                    // Not while afloat: there is nothing to stand on to reach from.
+                    && !(grid.cell(p) == Cell.WATER && grid.cell(p.down()) == Cell.WATER)
                     && !(above(p, ore) && !Goal.safeBelow(grid, ore))));
         }
         return Goal.any(goals);

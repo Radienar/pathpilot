@@ -185,6 +185,15 @@ public class InGameTest implements FabricClientGameTest {
                 return until(mc -> has(mc, "raw_iron"), 600)
                         && context.computeOnClient(mc -> mc.player.getHealth() >= 20);
             });
+
+            scenario("swims to an ore on an island", () -> {
+                give("iron_pickaxe 1");
+                fill(3, -4, -12, 20, -1, 12, "water");
+                fill(12, -4, -1, 14, -1, 1, "stone");
+                set(13, 0, 0, "iron_ore");
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                return until(mc -> has(mc, "raw_iron"), 900);
+            });
         }
         if (!failures.isEmpty()) throw new AssertionError("Failed in game: " + failures);
     }
