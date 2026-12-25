@@ -1,6 +1,8 @@
 package dev.pathpilot.client;
 
 import dev.pathpilot.core.Goal;
+import dev.pathpilot.core.Ores;
+import dev.pathpilot.core.Trail;
 import dev.pathpilot.core.Grid.Cell;
 import dev.pathpilot.core.Pathfinder;
 import dev.pathpilot.core.Pos;
@@ -9,7 +11,9 @@ import dev.pathpilot.core.Veins;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.client.KeyMapping;
@@ -78,6 +82,13 @@ final class Navigator {
     private Goal goal;
     private Block mineBlock;
     private Pos mineTarget;
+    private final Trail trail = new Trail();
+    /** Cells where we got stuck, and the tick until which routes avoid them. */
+    private final Map<Pos, Integer> blockages = new HashMap<>();
+    /** Veins given up on; never picked again this run, so we don't bounce back to them. */
+    private final Set<Pos> abandoned = new HashSet<>();
+    private int loops;
+    private String approach = "";
     private List<List<Pos>> veins = List.of();
     private List<Pos> previousRoute = List.of();
     private boolean routeComplete;
@@ -104,8 +115,9 @@ final class Navigator {
         return switch (task) {
             case IDLE -> "Idle";
             case GOTO -> "Travelling";
-            case MINE -> (mineTarget == null && waypoint != null ? "Exploring for " : "Mining ")
-                    + BuiltInRegistries.BLOCK.getKey(mineBlock).getPath();
+            case MINE -> (chasing != null ? "Collecting drops of "
+                    : mineTarget == null && waypoint != null ? "Exploring for " : "Mining ")
+                    + BuiltInRegistries.BLOCK.getKey(mineBlock).getPath() + approach;
             case FOLLOW -> "Following " + followed.getName().getString();
             case BUILD -> builder.status();
         };
@@ -183,6 +195,11 @@ final class Navigator {
         farTravel = false;
         nextScan = failedWaypoints = 0;
         skipped.clear();
+        abandoned.clear();
+        blockages.clear();
+        trail.clear();
+        loops = 0;
+        approach = "";
         vein.clear();
         deferred.clear();
         veinRetries = 0;
@@ -249,6 +266,8 @@ final class Navigator {
         }
         ticks++;
         release();
+        loot.tick();
+        blockages.values().removeIf(until -> until < ticks);
         // Keep stroking for a few ticks after the head breaks the surface, to avoid twitching.
         if (player.isUnderWater()) surfacing = 5;
         else if (surfacing > 0) surfacing--;
@@ -281,6 +300,9 @@ final class Navigator {
             defending = false;
             path = List.of();
             miningTicks = buildTicks = 0;
+        }
+        if (task != Task.BUILD && task != Task.FOLLOW && (player.onGround() || player.isInWater()) && trail.visit(feet)) {
+            breakLoop(feet);
         }
         if (craftTick(grid, feet)) return;
         if (autoEat && eat(player)) return;
@@ -317,6 +339,32 @@ final class Navigator {
         }
         walk(grid, feet);
         if (showPath && ticks % 10 == 0) drawPath();
+    }
+
+    /** We keep coming back to the same spot: shut that way off, and give up on the target if it persists. */
+    private void breakLoop(Pos feet) {
+        trail.clear();
+        blockages.put(feet, ticks + 900);
+        if (path.size() > index) blockages.put(path.get(index), ticks + 900);
+        path = previousRoute = List.of();
+        if (++loops < 3 || task != Task.MINE) return;
+        loops = 0;
+        if (mineTarget != null) abandonVein("Going in circles; leaving that vein for another.");
+        waypoint = null;
+        cave = null;
+        goal = null;
+    }
+
+    private void abandonVein(String why) {
+        abandoned.addAll(vein);
+        if (mineTarget != null) abandoned.add(mineTarget);
+        vein.clear();
+        deferred.clear();
+        mineTarget = null;
+        goal = null;
+        path = List.of();
+        miningTicks = 0;
+        say(why);
     }
 
     private static boolean simpleStep(WorldGrid grid, Pos to) {
@@ -426,6 +474,9 @@ final class Navigator {
         }
         boolean noDiving = task == Task.MINE && !mc.player.isUnderWater();
         var result = new Pathfinder(grid, mayDig(), blocks, noDiving).prefer(previousRoute)
+                // Drops and follow targets are often behind us, so going back for them is fine.
+                .retraced(chasing == null && task != Task.FOLLOW ? trail.cells() : Set.of())
+                .blockages(blockages.keySet()).threats(survival.hostiles())
                 .find(feet, goal, 30000, 40);
         double estimate = goal.estimate(feet);
         // A new destination restarts the clock, as does getting closer.
@@ -436,7 +487,15 @@ final class Navigator {
         boolean stalled = task != Task.FOLLOW && ticks - lastProgress > 400;
         if (result.path().size() < 2 || stalled) {
             if (task == Task.MINE) {
-                if (mineTarget != null) {
+                if (chasing != null) {
+                    loot.giveUp();
+                    chasing = null;
+                    goal = null;
+                    path = List.of();
+                } else if (mineTarget != null) {
+                    if (mineTarget.y() > feet.y() + 3 && blocks == 0) {
+                        say("That ore is too high to reach without building blocks.");
+                    }
                     skip();
                 } else if (cave != null) {
                     visitedCaves.add(cave);
@@ -467,6 +526,8 @@ final class Navigator {
         }
         path = previousRoute = result.path();
         routeComplete = result.complete();
+        int[] work = Pathfinder.work(grid, path);
+        approach = work[1] > 0 ? " (building " + work[1] + ")" : work[0] > 0 ? " (digging " + work[0] + ")" : "";
         if (waypoint != null && mineTarget == null) failedWaypoints = 0;
         index = 1;
         stuckTicks = 0;
@@ -485,7 +546,8 @@ final class Navigator {
         for (Pos p : needed) {
             if (grid.cell(p) == Cell.SOLID) {
                 if (!mayDig() || !grid.safeToBreak(p) || ++miningTicks > 400) {
-                    path = List.of();
+                    blockages.put(to, ticks + 600);
+                    path = previousRoute = List.of();
                     miningTicks = 0;
                 } else {
                     Pos front = blocking(p);
@@ -527,8 +589,9 @@ final class Navigator {
         if (distance < bestDistance - 0.05) {
             bestDistance = distance;
             stuckTicks = 0;
-        } else if (++stuckTicks > 60 || flat > 8) {
-            path = List.of();
+        } else if (++stuckTicks > (player.isInWater() ? 100 : 60) || flat > 8) {
+            if (flat <= 8) blockages.put(to, ticks + 600);
+            path = previousRoute = List.of();
             return;
         }
 
@@ -565,9 +628,11 @@ final class Navigator {
             if (flat > 4 && camera.facing(12) && !player.isInWater()) keys.keySprint.setDown(true);
         }
         boolean stepUp = to.y() > feet.y() && player.onGround() && flat < 1.4;
-        // In water, jump only to get our head back out, or to climb a bank we are pressed against.
-        // Standing in shallow water needs no swimming at all.
-        boolean swim = player.isInWater() && to.y() >= feet.y() && (surfacing > 0 || player.horizontalCollision);
+        // Deep water (nothing to stand on) needs treading to keep the head out; shallow water needs no
+        // swimming at all. Either way, jump to climb a bank we are pressed against.
+        boolean deep = player.isInWater() && grid.cell(feet) == Cell.WATER && grid.cell(feet.down()) == Cell.WATER;
+        boolean swim = player.isInWater() && to.y() >= feet.y()
+                && (surfacing > 0 || player.horizontalCollision || (deep && player.getY() < feet.y() + 0.35));
         boolean dive = player.isInWater() && to.y() < feet.y();
         boolean hop = flat > 5.5 && camera.facing(6) && player.isSprinting() && player.onGround()
                 && grid.cell(feet.add(0, 2, 0)) == Cell.OPEN;
@@ -577,6 +642,15 @@ final class Navigator {
 
     /** Returns true while this tick is spent on mining work that needs no path. */
     private boolean mineTick(WorldGrid grid, Pos feet) {
+        // Note every vein block that has gone, including ones broken on the way, so their drops are fetched.
+        for (Pos p : List.copyOf(vein)) {
+            if (!p.equals(mineTarget) && !matches(grid.state(p).getBlock())) {
+                loot.mined(p);
+                vein.remove(p);
+                veinStarted = true;
+                lootWait = 12;
+            }
+        }
         if (mineTarget != null && !matches(grid.state(mineTarget).getBlock())) {
             loot.mined(mineTarget);
             lootWait = 12;
@@ -584,6 +658,7 @@ final class Navigator {
             veinStarted = true;
             deferred.clear();
             veinRetries = 0;
+            loops = 0;
             // The new gap may expose nearby blocks that were out of reach.
             Pos mined = mineTarget;
             skipped.removeIf(p -> p.distance(mined) < 6);
@@ -595,28 +670,29 @@ final class Navigator {
             bestGoalEstimate = Double.MAX_VALUE;
             return true;
         }
-        // Fetch our drops before moving on to the next block.
-        if (mineTarget == null) {
-            Pos drop = loot.next(feet);
-            if (drop != null) {
-                if (goal == null || !drop.equals(chasing)) {
-                    chasing = drop;
-                    goal = Goal.near(drop, 0.5);
-                    path = List.of();
-                    replans = 0;
-                    bestGoalEstimate = Double.MAX_VALUE;
-                }
-                if (goal.reached(feet)) {
-                    nudge(drop);
-                    return true;
-                }
-                return false;
-            }
-            if (chasing != null) { // done collecting: drop the old destination
-                chasing = null;
-                goal = null;
+        // What we are mining for is picked up straight away; other drops between targets.
+        Pos drop = loot.next(feet, Ores.drops(family(mineBlock)), mineTarget != null);
+        if (drop != null) {
+            if (goal == null || !drop.equals(chasing)) {
+                chasing = drop;
+                goal = Goal.pickup(drop);
                 path = List.of();
+                replans = 0;
+                bestGoalEstimate = Double.MAX_VALUE;
             }
+            if (goal.reached(feet)) {
+                nudge(drop);
+                return true;
+            }
+            return false;
+        }
+        if (chasing != null) { // done collecting: go back to what we were doing
+            chasing = null;
+            goal = mineTarget == null ? null : veinGoal(grid);
+            path = List.of();
+            bestGoalEstimate = Double.MAX_VALUE;
+        }
+        if (mineTarget == null) {
             if (lootWait > 0) {
                 lootWait--;
                 return true;
@@ -626,6 +702,8 @@ final class Navigator {
                 mineTarget = nextTarget(grid, feet);
                 if (mineTarget != null) {
                     goal = veinGoal(grid);
+                    waypoint = null;
+                    cave = null;
                     pause = 4 + (int) (Math.random() * 6);
                     path = List.of();
                     miningTicks = 0;
@@ -728,7 +806,7 @@ final class Navigator {
                     deferred.clear();
                 } else {
                     say("Couldn't reach the last " + vein.size() + " of that vein.");
-                    skipped.addAll(vein);
+                    abandoned.addAll(vein);
                     vein.clear();
                 }
             }
@@ -763,6 +841,7 @@ final class Navigator {
 
     /** Nothing in the loaded area: walk a widening square spiral and keep looking. */
     private boolean explore(Pos feet) {
+        Integer best = Ores.bestY(family(mineBlock));
         if (cave != null && goal != null && goal.reached(feet)) {
             visitedCaves.add(cave);
             cave = null;
@@ -808,7 +887,18 @@ final class Navigator {
             goal = null;
         }
         if (goal == null) {
-            goal = Goal.column(origin.x() + waypoint.x() * spacing, origin.z() + waypoint.z() * spacing, 16);
+            int x = origin.x() + waypoint.x() * spacing, z = origin.z() + waypoint.z() * spacing;
+            if (best != null && allowDigging) {
+                // Travel at the height where this ore is commonest, tunnelling where there is no cave.
+                int y = best;
+                if (mc.level.getChunkSource().hasChunk(x >> 4, z >> 4)) {
+                    // Never above the ground: high ores are only found where the land is that high.
+                    y = Math.min(y, mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) - 5);
+                }
+                goal = Goal.level(x, z, y, 16);
+            } else {
+                goal = Goal.column(x, z, 16);
+            }
             path = List.of();
             replans = 0;
             bestGoalEstimate = Double.MAX_VALUE;
@@ -816,21 +906,35 @@ final class Navigator {
         return false;
     }
 
-    /** An unvisited underground space within 8 chunks, favouring ones with little rock in the way. */
+    /**
+     * An unvisited cave or ravine within 8 chunks, favouring ones near the ore's best height with
+     * little rock in the way.
+     */
     private Pos findCave(WorldGrid grid, Pos feet) {
         Pos best = null;
         double bestScore = Double.MAX_VALUE;
+        Integer level = Ores.bestY(family(mineBlock));
         for (int x = feet.x() - 128; x <= feet.x() + 128; x += 4) {
             for (int z = feet.z() - 128; z <= feet.z() + 128; z += 4) {
                 if (!mc.level.getChunkSource().hasChunk(x >> 4, z >> 4)) continue;
-                int top = mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) - 8;
+                // The land around counts too, or the floor of an open ravine would look like the surface.
+                int top = mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
+                for (int[] side : new int[][] {{12, 0}, {-12, 0}, {0, 12}, {0, -12}}) {
+                    int sx = x + side[0], sz = z + side[1];
+                    if (mc.level.getChunkSource().hasChunk(sx >> 4, sz >> 4)) {
+                        top = Math.max(top, mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, sx, sz));
+                    }
+                }
+                top -= 8;
                 for (int y = mc.level.getMinY() + 6; y < top; y += 2) {
                     Pos p = new Pos(x, y, z);
                     if (grid.cell(p) != Cell.OPEN || grid.cell(p.up()) != Cell.OPEN
                             || grid.cell(p.down()) != Cell.SOLID) continue;
                     double d = p.distance(feet);
                     if (d >= bestScore || visitedCaves.stream().anyMatch(v -> v.distance(p) < 24)) continue;
-                    double score = d + 3 * Goal.solidBetween(grid, feet.up(), p, 30);
+                    if (level != null && level < 60 && Math.abs(y - level) > 40) continue;
+                    double score = d + 3 * Goal.solidBetween(grid, feet.up(), p, 30)
+                            + (level == null ? 0 : Math.abs(y - level));
                     if (score < bestScore) {
                         best = p;
                         bestScore = score;
@@ -841,51 +945,48 @@ final class Navigator {
         return best;
     }
 
+    private boolean minable(WorldGrid grid, Pos p) {
+        return !skipped.contains(p) && !abandoned.contains(p) && (allowDigging || exposed(grid, p))
+                && grid.safeToMine(p) && !Goal.submerged(grid, p);
+    }
+
     /**
-     * The cheapest matching block to get to. Nearby candidates are all given to one search, so the
-     * choice reflects the real route (digging, climbing, water) rather than straight-line distance.
+     * Picks from the boxed veins. Each is first ranked roughly (distance, rock in the way, climbing,
+     * whether a cave exposes it, size); the best few then share one route search, with digging and
+     * building both allowed, so the choice reflects what it really costs to get there.
      */
     private Pos findTarget(WorldGrid grid, Pos feet) {
-        record Candidate(Pos pos, double rough) {}
-        List<Candidate> candidates = new ArrayList<>();
-        int view = (MAX_TARGET_DISTANCE >> 4) + 1;
-        for (int cx = (feet.x() >> 4) - view; cx <= (feet.x() >> 4) + view; cx++) {
-            for (int cz = (feet.z() >> 4) - view; cz <= (feet.z() >> 4) + view; cz++) {
-                if (!mc.level.getChunkSource().hasChunk(cx, cz)) continue;
-                LevelChunkSection[] sections = mc.level.getChunk(cx, cz).getSections();
-                for (int i = 0; i < sections.length; i++) {
-                    // Cheap test that rules out most of the world without visiting each block.
-                    if (!sections[i].maybeHas(state -> matches(state.getBlock()))) continue;
-                    int baseY = mc.level.getSectionYFromSectionIndex(i) << 4;
-                    for (int n = 0; n < 4096; n++) {
-                        int x = n & 15, y = n >> 8, z = (n >> 4) & 15;
-                        if (!matches(sections[i].getBlockState(x, y, z).getBlock())) continue;
-                        Pos p = new Pos((cx << 4) + x, baseY + y, (cz << 4) + z);
-                        double d = p.distance(feet);
-                        if (d <= MAX_TARGET_DISTANCE && !skipped.contains(p)) candidates.add(new Candidate(p, d));
-                    }
-                }
-            }
+        findVeins();
+        record Choice(List<Pos> blocks, double rough) {}
+        List<Choice> choices = new ArrayList<>();
+        for (List<Pos> group : veins) {
+            List<Pos> open = group.stream().filter(p -> minable(grid, p))
+                    .sorted(Comparator.comparingDouble(p -> p.distance(feet))).toList();
+            if (open.isEmpty()) continue;
+            Pos near = open.get(0);
+            double rough = near.distance(feet)
+                    + 2 * Goal.solidBetween(grid, feet.up(), near, 30)
+                    + 2 * Math.max(0, near.y() - feet.y() - 2)
+                    - (exposed(grid, near) ? 6 : 0)
+                    - Math.min(open.size(), 8);
+            choices.add(new Choice(open, rough));
         }
-        candidates.sort(Comparator.comparingDouble(Candidate::rough));
-        List<Candidate> short_list = new ArrayList<>();
-        for (Candidate c : candidates.subList(0, Math.min(candidates.size(), 200))) {
-            Pos p = c.pos();
-            if (!(allowDigging || exposed(grid, p)) || !grid.safeToMine(p) || Goal.submerged(grid, p)) continue;
-            short_list.add(new Candidate(p, c.rough() + 2 * Goal.solidBetween(grid, feet.up(), p, 30)));
-        }
-        if (short_list.isEmpty()) return null;
-        short_list.sort(Comparator.comparingDouble(Candidate::rough));
-        List<Pos> best = short_list.stream().limit(24).map(Candidate::pos).toList();
+        if (choices.isEmpty()) return null;
+        choices.sort(Comparator.comparingDouble(Choice::rough));
+        List<Pos> best = choices.stream().limit(6)
+                .flatMap(c -> c.blocks().stream().limit(8)).toList();
 
-        var result = new Pathfinder(grid, allowDigging).find(feet, mineGoal(grid, best), 20000, 60);
+        int blocks = allowBuilding ? Supplies.countBlocks(mc.player) : 0;
+        var result = new Pathfinder(grid, allowDigging, blocks, !mc.player.isUnderWater())
+                .blockages(blockages.keySet()).threats(survival.hostiles())
+                .find(feet, mineGoal(grid, best), 20000, 60);
         if (result.complete()) {
             Pos end = result.path().get(result.path().size() - 1);
             for (Pos p : best) {
                 if (Goal.canReach(end, p) || Goal.canSee(grid, end, p)) return p;
             }
         }
-        return best.get(0);
+        return choices.get(0).blocks().get(0);
     }
 
     /** Stand anywhere from which one of these blocks can be mined safely. */
@@ -1112,7 +1213,9 @@ final class Navigator {
                     if (!matches(mc.level.getBlockState(WorldGrid.toBlock(p)).getBlock())) continue;
                     if (nearest == null) nearest = p; // groups are listed nearest first
                     if (!p.equals(mineTarget)) {
-                        Gizmos.cuboid(WorldGrid.toBlock(p), GizmoStyle.stroke(colour)).setAlwaysOnTop();
+                        boolean givenUp = abandoned.contains(p) || skipped.contains(p);
+                        Gizmos.cuboid(WorldGrid.toBlock(p), GizmoStyle.stroke(givenUp ? 0xFF808080 : colour))
+                                .setAlwaysOnTop();
                     }
                 }
                 if (nearest != null && lines++ < 24) {

@@ -45,7 +45,7 @@ final class Survival {
         boolean hurt = player.getHealth() < lastHealth;
         lastHealth = player.getHealth();
         boolean touching = player.isInLava() || grid.hazard(feet) || grid.hazard(feet.down());
-        boolean drowning = player.isUnderWater() && player.getAirSupply() < 100;
+        boolean drowning = player.isUnderWater() && player.getAirSupply() < 160;
         if (hurt) alarm = 60;
         else if (alarm > 0) alarm--;
 
@@ -57,8 +57,9 @@ final class Survival {
                 return true;
             }
         }
-        // Lava, fire or drowning, or hurt while beside a cactus or the like: get out, calmly.
-        if (touching || drowning || (alarm > 40 && nearHazard(grid, feet))) return escape(grid, feet);
+        if (drowning && !touching) return breathe(grid, feet);
+        // Lava or fire, or hurt while beside a cactus or the like: get out, calmly.
+        if (touching || (alarm > 40 && nearHazard(grid, feet))) return escape(grid, feet);
         refuge = null;
         // Only damage that came from a creature counts as being attacked.
         var source = player.getLastDamageSource();
@@ -116,13 +117,43 @@ final class Survival {
 
     private boolean follow(WorldGrid grid, Pos feet, Goal goal) {
         if (route.isEmpty() || step >= route.size() || ticks % 10 == 0) {
-            route = new Pathfinder(grid, false, 0, true).find(feet, goal, 6000, 15).path();
+            route = new Pathfinder(grid, false, 0, false).threats(hostiles()).find(feet, goal, 6000, 15).path();
             step = 1;
         }
         if (step < route.size() && feet.equals(route.get(step))) step++;
         if (step >= route.size()) return false;
         steer(route.get(step), feet);
         return true;
+    }
+
+    /** Out of breath: swim straight up, or along to the nearest spot with air above. */
+    private boolean breathe(WorldGrid grid, Pos feet) {
+        nav.press(mc.options.keyJump);
+        boolean roofed = false;
+        Pos p = feet.up();
+        for (int i = 0; i < 6 && grid.cell(p) == Cell.WATER; i++) p = p.up();
+        roofed = grid.cell(p) == Cell.SOLID;
+        if (roofed) {
+            Goal air = new Goal() {
+                public boolean reached(Pos at) { return grid.cell(at.up()) == Cell.OPEN; }
+                public double estimate(Pos at) { return 0; }
+            };
+            follow(grid, feet, air);
+        }
+        return true;
+    }
+
+    /** Hostile creatures close by, for routes to keep clear of. */
+    List<Pos> hostiles() {
+        List<Pos> found = new ArrayList<>();
+        for (Entity e : mc.level.entitiesForRendering()) {
+            if (e instanceof Enemy && e.isAlive() && mc.player.distanceTo(e) < 24) {
+                String type = BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
+                if (type.equals("enderman") || type.equals("zombified_piglin") || type.equals("piglin")) continue;
+                found.add(new Pos(e.blockPosition().getX(), e.blockPosition().getY(), e.blockPosition().getZ()));
+            }
+        }
+        return found;
     }
 
     /** Still burning but clear of the fire: walk to water if there is some, otherwise carry on. */

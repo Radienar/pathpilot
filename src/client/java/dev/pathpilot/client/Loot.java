@@ -21,40 +21,73 @@ final class Loot {
             "dripstone_block", "pointed_dripstone", "smooth_basalt", "amethyst_block", "sculk",
             "rotten_flesh", "poisonous_potato", "spider_eye", "wheat_seeds");
 
+    private record Mined(Pos pos, int tick) {}
+
     private final Minecraft mc = Minecraft.getInstance();
-    private final List<Pos> mined = new ArrayList<>();
+    private final List<Mined> mined = new ArrayList<>();
     private final Map<Integer, Integer> chased = new HashMap<>();
+    private int now, chasing;
 
     void reset() {
         mined.clear();
         chased.clear();
+        now = 0;
+    }
+
+    void tick() {
+        now++;
+        mined.removeIf(m -> now - m.tick > 1200);
     }
 
     void mined(Pos p) {
-        mined.add(p);
-        if (mined.size() > 24) mined.remove(0);
+        mined.add(new Mined(p, now));
+        if (mined.size() > 48) mined.remove(0);
     }
 
-    /** The nearest dropped item around something we mined, or null. */
-    Pos next(Pos feet) {
+    /** Stop trying for the item last returned: there is no way to it. */
+    void giveUp() {
+        chased.put(chasing, Integer.MAX_VALUE / 2);
+    }
+
+    /**
+     * The next dropped item to fetch from where we recently mined, or null. Wanted items (what the
+     * player is mining for) always come before anything else.
+     */
+    Pos next(Pos feet, Set<String> wanted, boolean wantedOnly) {
         Pos best = null;
         int bestId = 0;
-        double bestDistance = 12;
+        double bestScore = Double.MAX_VALUE;
         for (Entity e : mc.level.entitiesForRendering()) {
-            if (!(e instanceof ItemEntity item) || JUNK.contains(Crafter.id(item.getItem()))) continue;
-            if (chased.getOrDefault(e.getId(), 0) > 100 || !room(item.getItem())) continue;
+            if (!(e instanceof ItemEntity item)) continue;
+            String name = Crafter.id(item.getItem());
+            boolean target = wanted.contains(name);
+            if (!target && (wantedOnly || JUNK.contains(name))) continue;
+            if (chased.getOrDefault(e.getId(), 0) > 300 || !room(item.getItem())) continue;
+            // Wait for it to land, so we aren't chasing something in mid-air.
+            if (!item.onGround() && !item.isInWater()) continue;
             BlockPos at = e.blockPosition();
             Pos p = new Pos(at.getX(), at.getY(), at.getZ());
-            if (mined.stream().noneMatch(m -> m.distance(p) <= 5)) continue;
+            if (mined.stream().noneMatch(m -> fellFrom(m.pos, p))) continue;
             double d = p.distance(feet);
-            if (d < bestDistance) {
+            if (d > (target ? 24 : 12)) continue;
+            double score = target ? d : d + 1000;
+            if (score < bestScore) {
                 best = p;
                 bestId = e.getId();
-                bestDistance = d;
+                bestScore = score;
             }
         }
-        if (best != null) chased.merge(bestId, 1, Integer::sum);
+        if (best != null) {
+            chasing = bestId;
+            chased.merge(bestId, 1, Integer::sum);
+        }
         return best;
+    }
+
+    /** Drops scatter a little sideways and can fall a long way down. */
+    private static boolean fellFrom(Pos block, Pos item) {
+        int dy = item.y() - block.y();
+        return dy >= -16 && dy <= 3 && Math.hypot(item.x() - block.x(), item.z() - block.z()) <= 5;
     }
 
     private boolean room(ItemStack incoming) {

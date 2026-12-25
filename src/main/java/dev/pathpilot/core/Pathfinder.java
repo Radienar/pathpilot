@@ -8,10 +8,15 @@ public final class Pathfinder {
     private static final int[][] SIDES = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
     private static final int MAX_DROP = 3, MAX_WATER_DROP = 20;
     private static final double NO = Double.POSITIVE_INFINITY;
-    /** Placing is expensive, so ground that already exists is used first. */
-    private static final double PLACE_COST = 20;
-    /** A walking route this much longer than the direct distance is worth comparing with building. */
-    private static final double DETOUR_ALLOWANCE = 30;
+    /**
+     * Costs are in "blocks walked" (about 4.6 ticks each). Placing uses up a block as well as time
+     * (20 ticks in Baritone's settings), so it is dearer here, and dearer still when blocks run short.
+     */
+    private static final double PLACE_COST = 8, SCARCE_PLACE_COST = 14;
+    private static final int SCARCE = 16;
+    /** A route this much longer than the direct distance is worth comparing with building. */
+    private static final double DETOUR_ALLOWANCE = 20;
+    private static final double RETRACE_COST = 0.6, BLOCKAGE_COST = 30, WATER_ENTRY_COST = 3;
     /**
      * Ways of judging an unfinished route. Small divisors favour cheap routes; large ones favour
      * ground gained, which is what gets a tunnel started when rock is in the way.
@@ -41,6 +46,41 @@ public final class Pathfinder {
         this.canDig = canDig;
         this.blocks = blocks;
         this.noDiving = noDiving;
+        this.placeCost = blocks < SCARCE ? SCARCE_PLACE_COST : PLACE_COST;
+    }
+
+    private final double placeCost;
+    private Set<Pos> walked = Set.of(), blockages = Set.of();
+    private List<Pos> threats = List.of();
+
+    /** Make ground already covered dearer, so the route presses on instead of doubling back. */
+    public Pathfinder retraced(Set<Pos> cells) {
+        walked = cells;
+        return this;
+    }
+
+    /** Places where the player got stuck before: use another way if there is one. */
+    public Pathfinder blockages(Set<Pos> cells) {
+        blockages = cells;
+        return this;
+    }
+
+    /** Hostile creatures to keep a distance from. */
+    public Pathfinder threats(List<Pos> mobs) {
+        threats = mobs;
+        return this;
+    }
+
+    private double penalty(Node node, Pos next) {
+        double extra = caution(next);
+        if (walked.contains(next)) extra += RETRACE_COST;
+        if (blockages.contains(next)) extra += BLOCKAGE_COST;
+        for (Pos mob : threats) {
+            double d = mob.distance(next);
+            if (d < 8) extra += (8 - d) * 0.8;
+        }
+        if (grid.cell(next) == Cell.WATER && grid.cell(node.pos) != Cell.WATER) extra += WATER_ENTRY_COST;
+        return extra;
     }
 
     private Set<Pos> previous = Set.of();
@@ -64,9 +104,28 @@ public final class Pathfinder {
             return !walks || building.cost < walking.cost ? building.result : walking.result;
         }
         if (walks) return walking.result;
-        // Neither arrives: only build if it gets noticeably closer.
-        return goal.estimate(end(building.result)) < goal.estimate(end(walking.result)) - 6
+        // Neither arrives: only build if it gets noticeably closer. Height gained counts for this.
+        return goal.estimate(end(building.result)) < goal.estimate(end(walking.result)) - 4
                 ? building.result : walking.result;
+    }
+
+    /** How many blocks a route has to break and to place: {breaks, places}. */
+    public static int[] work(Grid grid, List<Pos> path) {
+        Set<Pos> breaks = new HashSet<>();
+        int places = 0;
+        for (int i = 1; i < path.size(); i++) {
+            Pos from = path.get(i - 1), to = path.get(i);
+            if (to.y() > from.y() && grid.cell(from.add(0, 2, 0)) == Cell.SOLID) breaks.add(from.add(0, 2, 0));
+            for (int y = Math.max(to.y(), from.y()) + 1; y >= to.y(); y--) {
+                Pos p = new Pos(to.x(), y, to.z());
+                if (grid.cell(p) == Cell.SOLID) breaks.add(p);
+            }
+            if (to.y() >= from.y() && grid.cell(from) != Cell.WATER && grid.cell(to) != Cell.WATER
+                    && grid.cell(to.down()) == Cell.OPEN) {
+                places++;
+            }
+        }
+        return new int[] {breaks.size(), places};
     }
 
     private static Pos end(Result result) {
@@ -92,7 +151,7 @@ public final class Pathfinder {
             if (node.cost > best.get(node.pos)) continue;
             if (goal.reached(node.pos)) return new Search(new Result(trace(node), true), node.cost);
             // For partial routes, weigh the effort spent as well as the distance left.
-            double spent = node.cost - node.placed * (PLACE_COST - 1);
+            double spent = node.cost - node.placed * (placeCost - 1);
             for (int i = 0; i < COEFFICIENTS.length; i++) {
                 double score = goal.estimate(node.pos) + spent / COEFFICIENTS[i];
                 if (score < closestScore[i]) {
@@ -101,7 +160,7 @@ public final class Pathfinder {
                 }
             }
             neighbours(node.pos, (next, step) -> {
-                double cost = node.cost + step * (previous.contains(next) ? 0.85 : 1) + caution(next) + turning(node, next);
+                double cost = node.cost + step * (previous.contains(next) ? 0.85 : 1) + penalty(node, next) + turning(node, next);
                 if (cost < best.getOrDefault(next, NO)) {
                     best.put(next, cost);
                     open.add(new Node(next, node, cost, cost + goal.estimate(next) * weight, node.placed, false));
@@ -109,7 +168,7 @@ public final class Pathfinder {
             });
             if (node.placed < blocks) {
                 building(node, (next, step) -> {
-                    double cost = node.cost + step + caution(next);
+                    double cost = node.cost + step + penalty(node, next);
                     if (cost < best.getOrDefault(next, NO)) {
                         best.put(next, cost);
                         open.add(new Node(next, node, cost, cost + goal.estimate(next) * weight, node.placed + 1, true));
@@ -238,13 +297,13 @@ public final class Pathfinder {
             // Never over lava or unloaded chunks: those read as BLOCKED.
             if (grid.cell(side) == Cell.OPEN && passable(side.up()) && !supported(side)
                     && grid.cell(side.down()) != Cell.BLOCKED && grid.canPlace(side.down())) {
-                out.accept(side, PLACE_COST);
+                out.accept(side, placeCost);
             }
         }
         double headroom = clear(p.add(0, 2, 0));
         if (grid.cell(p) == Cell.OPEN && grid.cell(p.up()) == Cell.OPEN && headroom < NO && grid.canPlace(p)
                 && (grid.cell(p.down()) != Cell.SOLID || grid.canJumpFrom(p.down()))) {
-            out.accept(p.up(), PLACE_COST + headroom);
+            out.accept(p.up(), placeCost + headroom);
         }
     }
 

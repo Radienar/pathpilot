@@ -30,7 +30,6 @@ Install Fabric Loader for 1.21.11, then put the PathPilot jar and Fabric API in 
 ## Danger and movement
 If hurt, it escapes fire, lava and water, fights with a sword or axe if you have one and more than 4 hearts,
 and otherwise runs. Then it resumes. It can still die, so watch it.
-It prefers ores with little rock in the way, and looks for caves before travelling on.
 
 ## Tools, drops and junk
 - If your pickaxe breaks while mining, it crafts the same kind if you carry the materials (diamond in place of
@@ -39,9 +38,21 @@ It prefers ores with little rock in the way, and looks for caves before travelli
 - Drop junk throws away only: gravel, sand, flint, calcite, clay, mud, soul sand/soil, dripstone, smooth basalt,
   amethyst blocks, sculk, odd dirt types, moss, rotten flesh, poisonous potatoes, spider eyes and seeds.
 
-## Veins
-While mining, every matching block within 64 blocks is boxed, coloured by vein, with a line to each vein.
-The current target is red. Only targets within 64 blocks are chased; farther ones wait until exploring gets close.
+## Veins and targets
+While mining, matching blocks within 64 blocks are boxed, coloured by vein. The current target is red.
+Grey boxes are ores it has given up on. Targets are picked from the boxed veins, one vein at a time.
+A vein it gives up on is not picked again until you restart mining.
+
+## How it gets there
+- Digging and placing are priced together: digging by real mining time with your tools, placing as dearer
+  (more so below 16 blocks). It walks if that is reasonably short, and otherwise takes the cheaper of the two.
+- The status line says when a route involves digging or building.
+- With nothing in range it looks for caves and ravines, then tunnels at the ore's common height
+  (diamond and redstone -54, gold -16, lapis 0, ancient debris 15, iron 16, copper 48; coal and emerald
+  higher where the land allows).
+- Dropped items of what you are mining are collected first.
+- It avoids doubling back, routes round spots where it got stuck, and abandons a vein if it starts circling.
+- Routes keep clear of hostile mobs, and if it runs short of air it swims up.
 
 ## Building
 Open the menu and choose the Build tab. Put .litematic, .schem or vanilla structure .nbt files in

@@ -271,6 +271,48 @@ public class PathfinderTest {
         r = new Pathfinder(new Flat(), true, 64, false).find(start, Goal.spots(List.of(new Pos(3, 12, 0))), 30000, 2000);
         check("pillars high up to a standing spot", r.complete());
 
+        check("best heights", Ores.bestY("minecraft:deepslate_diamond_ore") == -54
+                && Ores.bestY("minecraft:iron_ore") == 16 && Ores.bestY("minecraft:stone") == null);
+        check("knows ore drops", Ores.drops("minecraft:deepslate_iron_ore").contains("raw_iron")
+                && Ores.drops("minecraft:iron_ore").contains("deepslate_iron_ore")
+                && Ores.drops("minecraft:ancient_debris").contains("ancient_debris"));
+        Trail trail = new Trail();
+        boolean looped = false;
+        for (int i = 0; i < 4; i++) looped |= trail.visit(start) | trail.visit(end);
+        check("a few visits are not a loop", !looped);
+        check("going back and forth is a loop", trail.visit(start));
+        trail.clear();
+        looped = false;
+        for (int i = 0; i < 2000; i++) looped |= trail.visit(new Pos(i, 0, 0));
+        check("walking on is never a loop", !looped && trail.cells().size() <= 240);
+
+        g = new Flat();
+        r = new Pathfinder(g, false).blockages(Set.of(new Pos(3, 0, 0))).find(start, Goal.block(end), 20000, 2000);
+        check("routes round a spot it got stuck at", r.complete() && !r.path().contains(new Pos(3, 0, 0)));
+        r = new Pathfinder(g, false).threats(List.of(new Pos(3, 0, 1))).find(start, Goal.block(end), 20000, 2000);
+        check("keeps clear of mobs", r.complete()
+                && r.path().stream().allMatch(p -> p.distance(new Pos(3, 0, 1)) >= 2.5));
+
+        g = new Flat();
+        r = new Pathfinder(g, true, 64, false).find(start, Goal.mine(g, new Pos(4, 7, 0), p -> true), 30000, 2000);
+        int[] work = Pathfinder.work(g, r.path());
+        check("builds up to an ore out of reach", r.complete() && work[1] >= 2);
+        r = new Pathfinder(g, false, 64, false).find(start, Goal.pickup(new Pos(3, 5, 0)), 30000, 2000);
+        check("builds up to an item out of reach", r.complete());
+
+        g = new Flat();
+        for (int z = -4; z <= 4; z++) for (int y = 0; y < 3; y++) g.set(3, y, z, Grid.Cell.SOLID);
+        r = new Pathfinder(g, true, 64, false).find(start, Goal.block(end), 30000, 2000);
+        work = Pathfinder.work(g, r.path());
+        check("tunnels a thin wall instead of building over it", r.complete() && work[1] == 0 && work[0] > 0);
+
+        g = new Flat() {
+            public Cell cell(Pos p) { return blocks.getOrDefault(p, p.y() < 20 ? Cell.SOLID : Cell.OPEN); }
+            public double breakCost(Pos p) { return 3; }
+        };
+        r = new Pathfinder(g, true).find(new Pos(0, 20, 0), Goal.level(40, 0, 8, 4), 60000, 4000);
+        check("digs down to the wanted height", r.complete() && r.path().get(r.path().size() - 1).y() <= 10);
+
         System.exit(failures == 0 ? 0 : 1);
     }
 }

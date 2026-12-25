@@ -112,10 +112,14 @@ final class WorldGrid implements Grid {
         BlockState s = state(p);
         var player = Minecraft.getInstance().player;
         float speed = 1;
+        boolean drops = !s.requiresCorrectToolForDrops();
         for (int i = 0; player != null && i < 36; i++) {
-            speed = Math.max(speed, player.getInventory().getItem(i).getDestroySpeed(s));
+            var stack = player.getInventory().getItem(i);
+            speed = Math.max(speed, stack.getDestroySpeed(s));
+            drops |= stack.isCorrectToolForDrops(s);
         }
-        // Better tools make tunnelling more attractive than a detour.
-        return 4 + Math.min(40, s.getDestroySpeed(level, toBlock(p)) * 8 / speed);
+        // Mining time in ticks, converted to blocks walked (4.6 ticks each), plus a small tiebreaker.
+        float ticks = s.getDestroySpeed(level, toBlock(p)) * (drops ? 30 : 100) / speed;
+        return 1 + Math.min(60, (ticks + 2) / 4.6);
     }
 }

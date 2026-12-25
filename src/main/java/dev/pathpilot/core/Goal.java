@@ -28,6 +28,31 @@ public interface Goal {
         };
     }
 
+    /** At a given height, somewhere near an x/z position: how tunnels are run at an ore's best level. */
+    static Goal level(int x, int z, int y, double range) {
+        return new Goal() {
+            public boolean reached(Pos p) {
+                return Math.abs(p.y() - y) <= 2 && Math.hypot(p.x() - x, p.z() - z) <= range;
+            }
+            public double estimate(Pos p) {
+                return Math.max(0, Math.hypot(p.x() - x, p.z() - z) - range) + 2 * Math.abs(p.y() - y);
+            }
+        };
+    }
+
+    /** Stand where a dropped item gets picked up: in its cell, or with it at head height. */
+    static Goal pickup(Pos item) {
+        return new Goal() {
+            public boolean reached(Pos p) {
+                return p.x() == item.x() && p.z() == item.z() && (p.y() == item.y() || p.y() == item.y() - 1);
+            }
+            public double estimate(Pos p) {
+                int up = item.y() - p.y();
+                return Math.hypot(p.x() - item.x(), p.z() - item.z()) + (up > 1 ? (up - 1) * 3 : Math.max(0, -up));
+            }
+        };
+    }
+
     /** True when the player, standing at p, has a clear face of the block t to mine. */
     static boolean canReach(Pos p, Pos t) {
         int dx = Math.abs(t.x() - p.x()), dz = Math.abs(t.z() - p.z()), dy = t.y() - p.y();
@@ -112,7 +137,11 @@ public interface Goal {
             public boolean reached(Pos p) {
                 return spotOk.test(p) && (canReach(p, target) || canSee(grid, p, target));
             }
-            public double estimate(Pos p) { return Math.max(0, p.distance(target) - 3); }
+            public double estimate(Pos p) {
+                // Height still to be climbed weighs extra, so the search builds up toward high blocks.
+                int up = target.y() - p.y() - 2;
+                return Math.max(0, p.distance(target) - 3) + Math.max(0, up) * 2;
+            }
         };
     }
 
