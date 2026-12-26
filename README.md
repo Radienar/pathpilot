@@ -72,7 +72,8 @@ It puts on armour, holds a shield in the off hand and uses your best sword or ax
   Starting a job with no suitable pickaxe, it crafts one first if you carry the materials.
 - When a slot is needed and none is free, it drops junk, then building blocks beyond one stack
   (planks count as building blocks). It never drops other items. In AFK mode with a home set, it unloads instead.
-- It fetches drops from blocks it mined before going on.
+- It waits for the drop from each block it breaks and fetches it before starting anything else. A drop it
+  can't reach is tried again twice, then left.
 - Drop junk throws away only: gravel, sand, flint, calcite, clay, mud, soul sand/soil, dripstone, smooth basalt,
   amethyst blocks, sculk, odd dirt types, moss, rotten flesh, poisonous potatoes, spider eyes and seeds.
 
