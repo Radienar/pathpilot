@@ -17,10 +17,31 @@ Install Fabric Loader for 1.21.11, then put the PathPilot jar and Fabric API in 
 - **B** opens the menu. **N** stops immediately. Both can be rebound in Controls.
 - Go to typed coordinates or the block you're looking at.
 - Mine: pick any block from the searchable list, or look at one and click Mine. It finishes each connected vein, digging to reach the rest of it even with digging off.
-- Follow the nearest player, or set and return to a home point (kept until you leave the world).
+- Follow the nearest player, or set and return to a home point (remembered per world until you close the game).
 - Digging is ON by default so it can tunnel to buried ore. Turn it off to mine only exposed blocks.
 
- Keep the game window focused, or digging won't register.
+Keep the game window focused, or turn AFK mode on, which stops single player pausing when you switch away.
+
+## The path line
+While it runs, a red line shows the route ahead, fading in the distance and visible through walls. Orange boxes
+are blocks it will break, small green boxes where it will place one, and a green box marks where the route ends.
+Turn it off with "Path line" in the menu. The idea follows Baritone's path display; the code is PathPilot's own.
+
+## AFK mode (long unattended mining)
+1. Put a chest or barrel down, stand within 5 blocks of it and click Set home. A double chest holds more.
+2. Optionally put spare pickaxes, food and torches in it.
+3. Turn AFK mode on, then pick what to mine.
+
+It then:
+- unloads into the chest when the inventory is full, takes pickaxes, food and torches it is short of, and carries
+  on. It keeps tools, armour, food, torches, up to two stacks of building blocks and a little crafting material;
+- respawns after a death, goes back for its things if they are within 300 blocks, and resumes
+  (it stays stopped after more than 3 deaths in about an hour);
+- rejoins the server after a kick or dropped connection, waiting longer each time, up to 30 tries;
+- stops for good when you press STOP or N, or leave to the title screen yourself.
+
+It can't protect you from everything, and it stops if the chest is full or missing. Many servers ban AFK
+automation, so check the rules first.
 
 ## Water, food, building
 - Ores that would have to be mined underwater are skipped, and mining routes don't dive.
@@ -47,39 +68,18 @@ It puts on armour, holds a shield in the off hand and uses your best sword or ax
 
 ## Tools, drops and junk
 - If your pickaxe breaks while mining, it crafts the same kind if you carry the materials (diamond in place of
-  netherite). It uses a nearby crafting table or makes and places one.
+  netherite). It uses a nearby crafting table or makes and places one, and takes back a table it placed.
+  Starting a job with no suitable pickaxe, it crafts one first if you carry the materials.
+- When a slot is needed and none is free, it drops junk, then building blocks beyond one stack
+  (planks count as building blocks). It never drops other items. In AFK mode with a home set, it unloads instead.
 - It fetches drops from blocks it mined before going on.
 - Drop junk throws away only: gravel, sand, flint, calcite, clay, mud, soul sand/soil, dripstone, smooth basalt,
   amethyst blocks, sculk, odd dirt types, moss, rotten flesh, poisonous potatoes, spider eyes and seeds.
 
 ## Veins and targets
-## Fighting and danger
-It puts on armour, holds a shield in the off hand and uses your best sword or axe.
-- Creepers: one hit, step back, repeat. If one is about to blow and too close to outrun, it raises the shield.
-- Skeletons and other shooters: closes in behind a raised shield, or uses a bow from range.
-- Groups: fights from a narrow spot if there is one, otherwise backs away while hitting.
-- Endermen: keeps its eyes down and leaves them alone unless they attack.
-- Warden, ghast, guardians and the like, or when badly hurt: retreats. Eats a golden apple in an emergency.
-- Escapes lava and fire, and swims up when short of air. It can still die, so watch it.
-
-## Staying out of trouble
-- It keeps out of reach of monster spawners, trial spawners and shriekers that can summon the warden, which
-  covers dungeons, mineshaft spider nests, fortresses, strongholds, trial chambers and ancient cities that have them.
-  Ores inside are shown grey. Structures with no such block (ocean monuments, outposts) are not recognised.
-- It places torches in pitch dark, and won't place a block where a creature is standing.
-- It won't mine an ore your tools can't collect. If it runs out of suitable tools, inventory space or food,
-  it goes to your home point, or stops if none is set.
-
-## Tools, drops and junk
-- If your pickaxe breaks while mining, it crafts the same kind if you carry the materials (diamond in place of
-  netherite). It uses a nearby crafting table or makes and places one.
-- It fetches drops from blocks it mined before going on.
-- Drop junk throws away only: gravel, sand, flint, calcite, clay, mud, soul sand/soil, dripstone, smooth basalt,
-  amethyst blocks, sculk, odd dirt types, moss, rotten flesh, poisonous potatoes, spider eyes and seeds.
-
-## Veins and targets
-While mining, matching blocks within 64 blocks are boxed, coloured by vein. The current target is red.
-Grey boxes are ores it has given up on. Targets are picked from the boxed veins, one vein at a time.
+While mining, matching ores in all loaded chunks are boxed (up to the 900 nearest), coloured by vein, and the
+boxes update as you dig. Ores stay marked after their chunk unloads. The current target is red.
+Grey boxes are ores it has given up on. Targets are picked within 64 blocks, one vein at a time.
 A vein it gives up on is not picked again until you restart mining.
 
 ## How it gets there
@@ -109,6 +109,7 @@ Digging is on by default. With it off, only ores with an exposed side are target
 
 ## Not included (Baritone has these)
 farming, elytra flight, parkour jumps, long-range cached maps,
-and opening doors. It can also find blocks you couldn't see, because it reads all loaded chunks.
+and opening doors. It can also find blocks you couldn't see, because it reads all loaded chunks. A mod on your computer can't make a
+server send more chunks, or show ores a server's anti-x-ray is hiding until digging reveals them.
 
 Many servers ban automation and x-ray style searching. Use it in singleplayer or where it's allowed.
