@@ -114,6 +114,8 @@ final class Navigator {
     private boolean routeComplete;
     private Pos chasing;
     private int lootWait;
+    /** Wanted blocks we have swung at that aren't the current target, such as ones in the way of a tunnel. */
+    private final Set<Pos> struck = new HashSet<>();
     private final Set<Pos> vein = new HashSet<>();
     private boolean veinStarted;
     /** Vein blocks that couldn't be reached yet; tried again once more of the vein is gone. */
@@ -427,6 +429,7 @@ final class Navigator {
         previousRoute = List.of();
         chasing = null;
         lootWait = 0;
+        struck.clear();
         path = List.of();
         index = ticks = stuckTicks = miningTicks = replans = 0;
         bestGoalEstimate = Double.MAX_VALUE;
@@ -971,6 +974,15 @@ final class Navigator {
                 lootWait = 12;
             }
         }
+        for (Pos p : List.copyOf(struck)) {
+            if (matches(grid.state(p).getBlock())) continue;
+            struck.remove(p);
+            if (!p.equals(mineTarget) && !vein.contains(p)) {
+                loot.mined(p);
+                oreMap.changed(p);
+                lootWait = 12;
+            }
+        }
         if (mineTarget != null && !matches(grid.state(mineTarget).getBlock())) {
             loot.mined(mineTarget);
             oreMap.changed(mineTarget);
@@ -1017,11 +1029,14 @@ final class Navigator {
             path = List.of();
             bestGoalEstimate = Double.MAX_VALUE;
         }
+        // Nothing else is started until what we just broke loose has appeared, landed and has somewhere to go.
+        if (lootWait > 0) {
+            lootWait--;
+            return true;
+        }
+        if (loot.falling() || (!roomForDrops() && loot.waiting())) return true;
+        if (mineTarget != null && goal == null) goal = veinGoal(grid);
         if (mineTarget == null) {
-            if (lootWait > 0) {
-                lootWait--;
-                return true;
-            }
             if (ticks >= nextScan) {
                 nextScan = ticks + 40;
                 mineTarget = nextTarget(grid, feet);
@@ -1403,6 +1418,7 @@ final class Navigator {
     void dig(WorldGrid grid, Pos p) {
         LocalPlayer player = mc.player;
         var state = grid.state(p);
+        if (task == Task.MINE && matches(state.getBlock())) struck.add(p);
         int slot = player.getInventory().getSelectedSlot();
         float speed = player.getMainHandItem().getDestroySpeed(state);
         for (int i = 0; i < 36; i++) {

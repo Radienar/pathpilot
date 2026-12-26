@@ -3,6 +3,7 @@ package dev.pathpilot.client;
 import dev.pathpilot.core.Pos;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -26,17 +27,60 @@ final class Loot {
     private final Minecraft mc = Minecraft.getInstance();
     private final List<Mined> mined = new ArrayList<>();
     private final Map<Integer, Integer> chased = new HashMap<>();
+    /** Items seen to appear where we had just broken a block, whatever they are called. */
+    private final Set<Integer> ours = new HashSet<>();
+    /** Items that couldn't be reached: how often, and when to try again. */
+    private final Map<Integer, Integer> failures = new HashMap<>(), retryAt = new HashMap<>();
     private int now, chasing;
 
     void reset() {
         mined.clear();
         chased.clear();
+        ours.clear();
+        failures.clear();
+        retryAt.clear();
         now = 0;
     }
 
     void tick() {
         now++;
         mined.removeIf(m -> now - m.tick > 1200);
+        for (Entity e : mc.level.entitiesForRendering()) {
+            if (!(e instanceof ItemEntity item) || ours.contains(e.getId())) continue;
+            Pos p = at(item);
+            // Young enough to have come out of the block, and still beside it.
+            if (mined.stream().anyMatch(m -> now - m.tick <= 20 && item.tickCount <= now - m.tick + 5
+                    && Math.abs(p.x() - m.pos.x()) <= 2 && Math.abs(p.z() - m.pos.z()) <= 2
+                    && p.y() - m.pos.y() >= -4 && p.y() - m.pos.y() <= 2)) {
+                ours.add(e.getId());
+            }
+        }
+    }
+
+    private static Pos at(Entity e) {
+        BlockPos at = e.blockPosition();
+        return new Pos(at.getX(), at.getY(), at.getZ());
+    }
+
+    private static boolean airborne(ItemEntity item) {
+        // Three seconds is plenty to land; after that, treat it as lying where it is.
+        return !item.onGround() && !item.isInWater() && item.tickCount < 60;
+    }
+
+    /** True while something we just broke loose is still in the air: wait to see where it lands. */
+    boolean falling() {
+        for (Entity e : mc.level.entitiesForRendering()) {
+            if (e instanceof ItemEntity item && ours.contains(e.getId()) && airborne(item)) return true;
+        }
+        return false;
+    }
+
+    /** True while something we broke loose is still lying about. */
+    boolean waiting() {
+        for (Entity e : mc.level.entitiesForRendering()) {
+            if (e instanceof ItemEntity && ours.contains(e.getId())) return true;
+        }
+        return false;
     }
 
     void mined(Pos p) {
@@ -46,12 +90,15 @@ final class Loot {
 
     /** Stop trying for the item last returned: there is no way to it. */
     void giveUp() {
-        chased.put(chasing, Integer.MAX_VALUE / 2);
+        // The way may open up as we dig, so try twice more later.
+        int times = failures.merge(chasing, 1, Integer::sum);
+        retryAt.put(chasing, times >= 3 ? Integer.MAX_VALUE : now + 100);
+        chased.remove(chasing);
     }
 
     /**
-     * The next dropped item to fetch from where we recently mined, or null. Wanted items (what the
-     * player is mining for) always come before anything else.
+     * The next dropped item to fetch from where we recently mined, or null. What came out of the blocks
+     * being mined, and anything else the player is mining for, always comes before other drops.
      */
     Pos next(Pos feet, Set<String> wanted, boolean wantedOnly) {
         Pos best = null;
@@ -60,14 +107,13 @@ final class Loot {
         for (Entity e : mc.level.entitiesForRendering()) {
             if (!(e instanceof ItemEntity item)) continue;
             String name = Crafter.id(item.getItem());
-            boolean target = wanted.contains(name);
+            boolean target = ours.contains(e.getId()) || wanted.contains(name);
             if (!target && (wantedOnly || JUNK.contains(name))) continue;
-            if (chased.getOrDefault(e.getId(), 0) > 300 || !room(item.getItem())) continue;
+            if (retryAt.getOrDefault(e.getId(), 0) > now || !room(item.getItem())) continue;
             // Wait for it to land, so we aren't chasing something in mid-air.
-            if (!item.onGround() && !item.isInWater()) continue;
-            BlockPos at = e.blockPosition();
-            Pos p = new Pos(at.getX(), at.getY(), at.getZ());
-            if (mined.stream().noneMatch(m -> fellFrom(m.pos, p))) continue;
+            if (airborne(item)) continue;
+            Pos p = at(item);
+            if (!ours.contains(e.getId()) && mined.stream().noneMatch(m -> fellFrom(m.pos, p))) continue;
             double d = p.distance(feet);
             if (d > (target ? 24 : 12)) continue;
             double score = target ? d : d + 1000;
@@ -79,7 +125,7 @@ final class Loot {
         }
         if (best != null) {
             chasing = bestId;
-            chased.merge(bestId, 1, Integer::sum);
+            if (chased.merge(bestId, 1, Integer::sum) > 300) giveUp();
         }
         return best;
     }

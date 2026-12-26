@@ -40,15 +40,19 @@ public interface Goal {
         };
     }
 
-    /** Stand where a dropped item gets picked up: in its cell, or with it at head height. */
+    /**
+     * Stand where a dropped item gets picked up: in its cell or one beside it (the pickup box reaches that
+     * far, even into a gap too low to enter), with the item at foot or head height.
+     */
     static Goal pickup(Pos item) {
         return new Goal() {
             public boolean reached(Pos p) {
-                return p.x() == item.x() && p.z() == item.z() && (p.y() == item.y() || p.y() == item.y() - 1);
+                return Math.abs(p.x() - item.x()) + Math.abs(p.z() - item.z()) <= 1
+                        && (p.y() == item.y() || p.y() == item.y() - 1);
             }
             public double estimate(Pos p) {
                 int up = item.y() - p.y();
-                return Math.hypot(p.x() - item.x(), p.z() - item.z()) + (up > 1 ? (up - 1) * 3 : Math.max(0, -up));
+                return Math.max(0, Math.hypot(p.x() - item.x(), p.z() - item.z()) - 1) + (up > 1 ? (up - 1) * 3 : Math.max(0, -up));
             }
         };
     }
