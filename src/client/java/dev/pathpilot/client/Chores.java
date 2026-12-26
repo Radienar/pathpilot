@@ -95,7 +95,7 @@ final class Chores {
         }
         // Broken: now pick it up.
         ItemEntity item = itemNear(target, 5, "crafting_table");
-        if (item != null && age % 20 == 0 && mc.player.getInventory().getFreeSlot() < 0) nav.makeRoom();
+        if (item != null && age % 20 == 0 && mc.player.getInventory().getFreeSlot() < 0) nav.makeRoom(1);
         if (item == null) {
             if (age > 40) finish();
             return true;

@@ -90,6 +90,7 @@ final class Navigator {
     private String pickaxe;
     private boolean noSpare;
     private float throwYaw;
+    private int throwsLeft;
     Pos home;
     final Builder builder = new Builder(this);
     /** Choices made on the Build tab, kept while the game runs. */
@@ -242,7 +243,7 @@ final class Navigator {
             return false;
         }
         // Something is in the way of what we came for: throw some of the surplus out.
-        if (why.equals("Inventory full.") && makeRoom()) return false;
+        if (why.equals("Inventory full.") && makeRoom(1)) return false;
         if (refuge == null) {
             stop("Stopped: " + why);
         } else {
@@ -253,13 +254,14 @@ final class Navigator {
     }
 
     /**
-     * Starts throwing one stack of surplus out behind us, if the player lets us drop things. Thrown ahead,
+     * Starts throwing stacks of surplus out behind us, if the player lets us drop things. Thrown ahead,
      * we would walk onto it and pick it straight back up. False if there is nothing that can go.
      */
-    boolean makeRoom() {
+    boolean makeRoom(int stacks) {
         if (!dropJunk || loot.surplusSlot() < 0) return false;
         if (junkTurn == 0) {
             junkTurn = 1;
+            throwsLeft = stacks; // all in one turn, so none of them lands where we are about to face
             throwYaw = mc.player.getYRot() + 180;
         }
         return true;
@@ -688,7 +690,7 @@ final class Navigator {
         if (!mc.player.onGround()) return false;
         if (crafter.canMake(pickaxe)) {
             // Make sure the results have somewhere to go before starting.
-            if (loot.freeSlots() < 3 && makeRoom()) return false;
+            if (loot.freeSlots() < 3 && makeRoom(3 - loot.freeSlots())) return false;
         }
         if (crafter.start(pickaxe, grid, feet)) {
             say("Crafting a pickaxe.");
@@ -706,6 +708,7 @@ final class Navigator {
         if (junkTurn == 0) {
             if (ticks % 100 != 50 || !player.onGround() || loot.freeSlots() > 3 || loot.junkSlot() < 0) return false;
             junkTurn = 1;
+            throwsLeft = 1;
             throwYaw = player.getYRot() + 180;
         }
         camera.look(throwYaw, 0);
@@ -713,7 +716,7 @@ final class Navigator {
         if (++junkTurn > 40 || (camera.facing(15) && junkTurn > 8)) {
             int slot = loot.surplusSlot(); // junk comes first
             if (slot >= 0) loot.throwAway(slot);
-            junkTurn = 0;
+            junkTurn = --throwsLeft > 0 && loot.surplusSlot() >= 0 ? 5 : 0;
             path = List.of();
         }
         return true;
