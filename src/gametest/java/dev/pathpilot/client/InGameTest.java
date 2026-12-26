@@ -340,6 +340,8 @@ public class InGameTest implements FabricClientGameTest {
                     .DEFAULT_QUIT_MESSAGE));
             context.waitTicks(40);
         }
+        context.setScreen(net.minecraft.client.gui.screens.TitleScreen::new);
+        context.waitTicks(20);
     }
 
     private boolean waitFor(Predicate<Minecraft> done, int ticks) {
