@@ -252,11 +252,17 @@ final class Navigator {
         return true;
     }
 
-    /** Throws out one stack of surplus, if the player lets us drop things. */
+    /**
+     * Starts throwing one stack of surplus out behind us, if the player lets us drop things. Thrown ahead,
+     * we would walk onto it and pick it straight back up. False if there is nothing that can go.
+     */
     boolean makeRoom() {
-        int slot = dropJunk ? loot.surplusSlot() : -1;
-        if (slot >= 0) loot.throwAway(slot);
-        return slot >= 0;
+        if (!dropJunk || loot.surplusSlot() < 0) return false;
+        if (junkTurn == 0) {
+            junkTurn = 1;
+            throwYaw = mc.player.getYRot() + 180;
+        }
+        return true;
     }
 
     private void clearTargets() {
@@ -681,8 +687,8 @@ final class Navigator {
         }
         if (!mc.player.onGround()) return false;
         if (crafter.canMake(pickaxe)) {
-            // Make sure the results have somewhere to go.
-            for (int i = 0; i < 3 && loot.freeSlots() < 3; i++) makeRoom();
+            // Make sure the results have somewhere to go before starting.
+            if (loot.freeSlots() < 3 && makeRoom()) return false;
         }
         if (crafter.start(pickaxe, grid, feet)) {
             say("Crafting a pickaxe.");
@@ -705,7 +711,7 @@ final class Navigator {
         camera.look(throwYaw, 0);
         holdingKeys = true;
         if (++junkTurn > 40 || (camera.facing(15) && junkTurn > 8)) {
-            int slot = loot.junkSlot();
+            int slot = loot.surplusSlot(); // junk comes first
             if (slot >= 0) loot.throwAway(slot);
             junkTurn = 0;
             path = List.of();
