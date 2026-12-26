@@ -344,6 +344,38 @@ public class InGameTest implements FabricClientGameTest {
                 return until(mc -> gone(mc, 8, 1, 0), 600) && until(mc -> has(mc, "raw_iron"), 200)
                         && context.computeOnClient(mc -> !gone(mc, -20, 0, 0));
             });
+
+            scenario("goes back for a drop when the next block is the other way", () -> {
+                give("iron_shovel 1");
+                set(9, 0, 0, "clay");
+                set(-14, 0, 0, "clay");
+                start(nav -> nav.mine(Blocks.CLAY));
+                return until(mc -> total(mc, "clay_ball") == 8, 600);
+            });
+
+            scenario("collects every drop from ores buried in stone", () -> {
+                give("iron_pickaxe 1");
+                fill(3, 0, -8, 17, 5, 8, "stone");
+                fill(-17, 0, -8, -5, 5, 8, "stone");
+                int[][] ores = {{6, 1, 0}, {10, 3, 5}, {14, 0, -6}, {-9, 2, 0}, {-13, 4, -5}, {8, 4, -4}};
+                for (int[] o : ores) set(o[0], o[1], o[2], "iron_ore");
+                context.waitTicks(10);
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                int[] seen = {0, 0};
+                boolean all = until(mc -> {
+                    int mined = 0;
+                    for (int[] o : ores) mined += gone(mc, o[0], o[1], o[2]) ? 1 : 0;
+                    // At the moment another ore breaks, every earlier drop should be in the bag.
+                    if (mined > seen[0]) {
+                        seen[1] = Math.max(seen[1], mined - 1 - total(mc, "raw_iron"));
+                        seen[0] = mined;
+                    }
+                    return total(mc, "raw_iron") == ores.length;
+                }, 3000);
+                System.out.println("INGAME buried: mined " + seen[0] + ", collected "
+                        + context.computeOnClient(mc -> total(mc, "raw_iron")) + ", left behind " + seen[1]);
+                return all && seen[1] <= 0;
+            });
         }
         reconnects();
         if (!failures.isEmpty()) throw new AssertionError("Failed in game: " + failures);
