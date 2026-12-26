@@ -262,8 +262,11 @@ public class InGameTest implements FabricClientGameTest {
                 give("oak_fence 1856");
                 set(10, 0, 0, "iron_ore");
                 start(nav -> nav.mine(Blocks.IRON_ORE));
-                return until(mc -> has(mc, "raw_iron") && has(mc, "stone_pickaxe") && has(mc, "crafting_table"), 1500)
-                        && context.computeOnClient(mc -> BlockPos
+                boolean got = until(mc -> has(mc, "raw_iron") && has(mc, "stone_pickaxe")
+                        && has(mc, "crafting_table"), 1500);
+                System.out.println("INGAME crafting: " + context.computeOnClient(mc -> "iron " + total(mc, "raw_iron")
+                        + ", pickaxe " + total(mc, "stone_pickaxe") + ", table " + total(mc, "crafting_table")));
+                return got && context.computeOnClient(mc -> BlockPos
                                 .betweenClosedStream(base.offset(-6, -1, -6), base.offset(16, 3, 6))
                                 .noneMatch(p -> mc.level.getBlockState(p).is(Blocks.CRAFTING_TABLE)));
             });

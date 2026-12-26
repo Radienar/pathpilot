@@ -97,7 +97,8 @@ final class Chores {
         ItemEntity item = itemNear(target, 5, "crafting_table");
         if (item != null && age % 20 == 0 && mc.player.getInventory().getFreeSlot() < 0) nav.makeRoom(1);
         if (item == null) {
-            if (age > 40) finish();
+            // Counted from the break: chopping the table out can itself take several seconds.
+            if (++wait > 40) finish();
             return true;
         }
         return collect(item, feet);
