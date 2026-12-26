@@ -308,6 +308,74 @@ public class InGameTest implements FabricClientGameTest {
                 context.takeScreenshot("path-line");
                 return until(mc -> has(mc, "raw_iron"), 1500);
             });
+
+            scenario("picks up each drop before mining the next ore", () -> {
+                give("iron_pickaxe 1");
+                for (int z = -3; z <= 3; z++) set(7, 0, z, "iron_ore");
+                set(12, 0, 0, "iron_ore");
+                set(16, 0, 4, "iron_ore");
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                int[] behind = {0};
+                boolean all = until(mc -> {
+                    int mined = 0;
+                    for (int z = -3; z <= 3; z++) mined += gone(mc, 7, 0, z) ? 1 : 0;
+                    mined += (gone(mc, 12, 0, 0) ? 1 : 0) + (gone(mc, 16, 0, 4) ? 1 : 0);
+                    behind[0] = Math.max(behind[0], mined - total(mc, "raw_iron"));
+                    return total(mc, "raw_iron") == 9;
+                }, 1800);
+                System.out.println("INGAME most drops left lying: " + behind[0]);
+                return all && behind[0] <= 1;
+            });
+
+            scenario("collects drops that have a different name from the block", () -> {
+                give("iron_shovel 1");
+                set(8, 0, 0, "clay");
+                set(14, 0, 0, "clay");
+                start(nav -> nav.mine(Blocks.CLAY));
+                return until(mc -> total(mc, "clay_ball") == 8, 600);
+            });
+
+            scenario("collects a drop left in a hole in a wall", () -> {
+                give("iron_pickaxe 1");
+                fill(8, 0, -6, 10, 3, 6, "obsidian");
+                set(8, 1, 0, "iron_ore");
+                set(-20, 0, 0, "iron_ore");
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                return until(mc -> gone(mc, 8, 1, 0), 600) && until(mc -> has(mc, "raw_iron"), 200)
+                        && context.computeOnClient(mc -> !gone(mc, -20, 0, 0));
+            });
+
+            scenario("goes back for a drop when the next block is the other way", () -> {
+                give("iron_shovel 1");
+                set(9, 0, 0, "clay");
+                set(-14, 0, 0, "clay");
+                start(nav -> nav.mine(Blocks.CLAY));
+                return until(mc -> total(mc, "clay_ball") == 8, 600);
+            });
+
+            scenario("collects every drop from ores buried in stone", () -> {
+                give("iron_pickaxe 1");
+                fill(3, 0, -8, 17, 5, 8, "stone");
+                fill(-17, 0, -8, -5, 5, 8, "stone");
+                int[][] ores = {{6, 1, 0}, {10, 3, 5}, {14, 0, -6}, {-9, 2, 0}, {-13, 4, -5}, {8, 4, -4}};
+                for (int[] o : ores) set(o[0], o[1], o[2], "iron_ore");
+                context.waitTicks(10);
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                int[] seen = {0, 0};
+                boolean all = until(mc -> {
+                    int mined = 0;
+                    for (int[] o : ores) mined += gone(mc, o[0], o[1], o[2]) ? 1 : 0;
+                    // At the moment another ore breaks, every earlier drop should be in the bag.
+                    if (mined > seen[0]) {
+                        seen[1] = Math.max(seen[1], mined - 1 - total(mc, "raw_iron"));
+                        seen[0] = mined;
+                    }
+                    return total(mc, "raw_iron") == ores.length;
+                }, 3000);
+                System.out.println("INGAME buried: mined " + seen[0] + ", collected "
+                        + context.computeOnClient(mc -> total(mc, "raw_iron")) + ", left behind " + seen[1]);
+                return all && seen[1] <= 0;
+            });
         }
         reconnects();
         if (!failures.isEmpty()) throw new AssertionError("Failed in game: " + failures);
@@ -428,6 +496,15 @@ public class InGameTest implements FabricClientGameTest {
     /** Whether the ore that was put here has been mined. */
     private boolean gone(Minecraft mc, int x, int y, int z) {
         return !mc.level.getBlockState(base.offset(x, y, z)).is(Blocks.IRON_ORE);
+    }
+
+    private static int total(Minecraft mc, String item) {
+        int n = 0;
+        for (int i = 0; i < 36; i++) {
+            var stack = mc.player.getInventory().getItem(i);
+            if (BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath().equals(item)) n += stack.getCount();
+        }
+        return n;
     }
 
     private static int stacks(Minecraft mc, String item) {
