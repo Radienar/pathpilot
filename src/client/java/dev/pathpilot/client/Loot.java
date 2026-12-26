@@ -129,6 +129,20 @@ final class Loot {
         return -1;
     }
 
+    /**
+     * Something that can go when room is needed: junk first, then building blocks beyond two stacks.
+     * Tools, food, ores and anything else of value are never thrown out.
+     */
+    int surplusSlot() {
+        if (junkSlot() >= 0) return junkSlot();
+        int blocks = 0;
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = mc.player.getInventory().getItem(i);
+            if (Supplies.building(stack) && (blocks += stack.getCount()) > 128) return i;
+        }
+        return -1;
+    }
+
     void throwAway(int slot) {
         int menuSlot = slot < 9 ? slot + 36 : slot;
         mc.gameMode.handleInventoryMouseClick(mc.player.inventoryMenu.containerId, menuSlot, 1,

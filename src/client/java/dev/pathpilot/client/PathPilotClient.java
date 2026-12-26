@@ -23,6 +23,9 @@ public final class PathPilotClient implements ClientModInitializer {
 
         Navigator[] nav = new Navigator[1];
         Object[] world = new Object[1];
+        // Home points are remembered per world, so they survive reconnecting.
+        java.util.Map<String, dev.pathpilot.core.Pos> homes = new java.util.HashMap<>();
+        String[] key = new String[1];
         HudRenderCallback.EVENT.register((graphics, delta) -> {
             if (nav[0] != null) nav[0].camera.frame();
         });
@@ -30,15 +33,25 @@ public final class PathPilotClient implements ClientModInitializer {
             if (nav[0] == null) nav[0] = active = new Navigator();
             if (world[0] != mc.level) {
                 nav[0].stop(null);
-                nav[0].home = null; // coordinates don't carry between worlds
+                if (key[0] != null) homes.put(key[0], nav[0].home);
+                if (mc.level != null) {
+                    String place = mc.getCurrentServer() != null ? mc.getCurrentServer().ip
+                            : mc.getSingleplayerServer() != null
+                                    ? mc.getSingleplayerServer().getWorldData().getLevelName() : "?";
+                    key[0] = place + " " + mc.level.dimension();
+                    nav[0].home = homes.get(key[0]);
+                } else {
+                    key[0] = null;
+                }
                 world[0] = mc.level;
             }
-            while (stop.consumeClick()) nav[0].stop("Stopped.");
+            while (stop.consumeClick()) nav[0].halt("Stopped.");
             while (menu.consumeClick()) {
                 if (mc.player != null && mc.screen == null) {
                     mc.setScreen(new PilotScreen(nav[0], mc.hitResult));
                 }
             }
+            nav[0].afk.tick();
             nav[0].tick();
         });
     }

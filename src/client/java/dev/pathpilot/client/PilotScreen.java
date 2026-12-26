@@ -78,7 +78,7 @@ final class PilotScreen extends Screen {
             nav.allowDigging = !nav.allowDigging;
             rebuildWidgets();
         });
-        button("Path dots: " + (nav.showPath ? "ON" : "OFF"), left + 104, y, 100, () -> {
+        button("Path line: " + (nav.showPath ? "ON" : "OFF"), left + 104, y, 100, () -> {
             nav.showPath = !nav.showPath;
             rebuildWidgets();
         });
@@ -92,8 +92,12 @@ final class PilotScreen extends Screen {
             rebuildWidgets();
         });
         y += 20;
-        button("Drop junk: " + (nav.dropJunk ? "ON" : "OFF"), left, y, 204, () -> {
+        button("Drop junk: " + (nav.dropJunk ? "ON" : "OFF"), left, y, 100, () -> {
             nav.dropJunk = !nav.dropJunk;
+            rebuildWidgets();
+        });
+        button("AFK mode: " + (nav.afk.enabled ? "ON" : "OFF"), left + 104, y, 100, () -> {
+            nav.afk.enabled = !nav.afk.enabled;
             rebuildWidgets();
         });
         y += 20;
@@ -107,7 +111,7 @@ final class PilotScreen extends Screen {
             rebuildWidgets();
         });
         button("STOP", left + 130, y, 74, () -> {
-            nav.stop("Stopped.");
+            nav.halt("Stopped.");
             close();
         });
     }

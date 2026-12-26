@@ -27,7 +27,6 @@ import net.minecraft.core.Direction;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
@@ -36,6 +35,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -62,6 +62,11 @@ final class Navigator {
     private final Minecraft mc = Minecraft.getInstance();
     boolean allowDigging = true;
     boolean showPath = true;
+    final Afk afk = new Afk(this);
+    final Chores chores = new Chores(this);
+    final OreMap oreMap = new OreMap();
+    /** A crafting table we put down and still have to take back. */
+    private Pos ownTable;
     boolean allowBuilding = true;
     boolean autoEat = true;
     private boolean eating;
@@ -143,20 +148,58 @@ final class Navigator {
         destination = target;
     }
 
+    boolean running() {
+        return task != Task.IDLE;
+    }
+
+    /** The player asked us to stop, so nothing should restart us. */
+    void halt(String reason) {
+        afk.forget();
+        stop(reason);
+    }
+
+    /** AFK mode picking a job back up, fetching what was dropped at {@code died} if it isn't null. */
+    void resume(Block block, Pos died) {
+        start(block, died != null || home != null);
+        if (died != null && running()) chores.recover(died);
+    }
+
     void mine(Block block) {
+        start(block, false);
+    }
+
+    /** With toolsLater the job may start without a usable pickaxe: one can be picked up on the way. */
+    private void start(Block block, boolean toolsLater) {
         reset();
-        if (!mc.player.hasInfiniteMaterials() && !canHarvest(block)) {
+        afk.forget();
+        String make = null;
+        if (!mc.player.hasInfiniteMaterials() && !canHarvest(block) && (make = craftable(block)) == null
+                && !toolsLater) {
             say("Nothing you carry can mine " + BuiltInRegistries.BLOCK.getKey(block).getPath()
                     + ": it would drop nothing. Get the right tool first.");
             return;
         }
         task = Task.MINE;
         mineBlock = block;
+        afk.job = block;
+        pickaxe = make; // none that will do yet: craftTick makes this one first
+        noSpare = false;
         origin = new Pos(mc.player.blockPosition().getX(), mc.player.blockPosition().getY(),
                 mc.player.blockPosition().getZ());
         spiral = new Spiral();
         List<String> missing = kit.missing();
         if (!missing.isEmpty()) say("Heads up, you're not carrying " + String.join(", ", missing) + ".");
+    }
+
+    /** The simplest pickaxe that would mine this block and that we have the materials for. */
+    private String craftable(Block block) {
+        var state = block.defaultBlockState();
+        for (var tool : List.of(Items.WOODEN_PICKAXE, Items.STONE_PICKAXE, Items.IRON_PICKAXE,
+                Items.DIAMOND_PICKAXE)) {
+            ItemStack stack = new ItemStack(tool);
+            if (stack.isCorrectToolForDrops(state) && crafter.canMake(Crafter.id(stack))) return Crafter.id(stack);
+        }
+        return null;
     }
 
     private boolean canHarvest(Block block) {
@@ -192,6 +235,14 @@ final class Navigator {
         }
         if (why == null) return false;
         Pos refuge = home;
+        if (afk.enabled && refuge != null) {
+            say(why + " Going to the chest at home.");
+            clearTargets();
+            chores.deposit(refuge);
+            return false;
+        }
+        // Something is in the way of what we came for: throw some of the surplus out.
+        if (why.equals("Inventory full.") && makeRoom()) return false;
         if (refuge == null) {
             stop("Stopped: " + why);
         } else {
@@ -200,6 +251,79 @@ final class Navigator {
         }
         return true;
     }
+
+    /** Throws out one stack of surplus, if the player lets us drop things. */
+    boolean makeRoom() {
+        int slot = dropJunk ? loot.surplusSlot() : -1;
+        if (slot >= 0) loot.throwAway(slot);
+        return slot >= 0;
+    }
+
+    private void clearTargets() {
+        vein.clear();
+        deferred.clear();
+        mineTarget = null;
+        chasing = null;
+        waypoint = null;
+        cave = null;
+        errand(null);
+    }
+
+    /** Back from the chest. If it didn't solve the problem, going again wouldn't either. */
+    void resumeAfterDeposit() {
+        LocalPlayer player = mc.player;
+        if (!roomForDrops()) stop("The chest at home is full.");
+        else if (!canHarvest(mineBlock) && !player.hasInfiniteMaterials() && craftable(mineBlock) == null) {
+            stop("No suitable pickaxe at home and nothing to make one from.");
+        } else if (player.getFoodData().getFoodLevel() <= 6 && !Supplies.has(player, Supplies::food)) {
+            stop("No food left in the chest at home.");
+        } else {
+            if (!canHarvest(mineBlock)) {
+                pickaxe = craftable(mineBlock);
+                noSpare = false;
+            }
+            say("Unloaded. Back to mining.");
+        }
+    }
+
+    /** Whether something lying in the home chest is worth taking along. */
+    boolean needs(ItemStack stack) {
+        LocalPlayer player = mc.player;
+        if (Supplies.food(stack)) return count(Supplies::food) < 8;
+        if (Crafter.id(stack).equals("torch")) return count(s -> Crafter.id(s).equals("torch")) < 16;
+        var state = mineBlock.defaultBlockState();
+        return Crafter.id(stack).endsWith("_pickaxe") && stack.isCorrectToolForDrops(state)
+                && !Supplies.has(player, s -> Crafter.id(s).endsWith("_pickaxe") && s.isCorrectToolForDrops(state)
+                        && s.getMaxDamage() - s.getDamageValue() > 8);
+    }
+
+    private int count(java.util.function.Predicate<ItemStack> wanted) {
+        int total = 0;
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = mc.player.getInventory().getItem(i);
+            if (wanted.test(stack)) total += stack.getCount();
+        }
+        return total;
+    }
+
+    /** Walk toward a goal for an errand; a different one (by key) starts a new route. */
+    void errand(Goal next, Object key) {
+        if (next == null || !key.equals(goalKey)) {
+            path = List.of();
+            replans = 0;
+            bestGoalEstimate = Double.MAX_VALUE;
+            goal = next;
+            goalKey = next == null ? null : key;
+        } else if (goal == null) {
+            goal = next;
+        }
+    }
+
+    void errand(Goal next) {
+        errand(next, chores.job());
+    }
+
+    private Object goalKey;
 
     /** True inside the reach of a spawner or shrieker. */
     boolean dangerous(Pos p) {
@@ -261,6 +385,8 @@ final class Navigator {
 
     void stop(String reason) {
         boolean wasRunning = task != Task.IDLE;
+        // A stop with a reason is final; a silent one (leaving the world) may be resumed by AFK mode.
+        if (wasRunning && reason != null) afk.forget();
         reset();
         if (wasRunning && reason != null) say(reason);
     }
@@ -298,6 +424,9 @@ final class Navigator {
         survival.reset();
         survival.avoid(List.of());
         kit.reset();
+        chores.reset();
+        oreMap.clear();
+        ownTable = null;
         zones = List.of();
         knownZones = blocked = noRoom = 0;
         forgiveAt = nextLook = 0;
@@ -318,7 +447,7 @@ final class Navigator {
         errors = 0;
     }
 
-    private void say(String text) {
+    void say(String text) {
         if (mc.player != null) mc.player.displayClientMessage(Component.literal("[PathPilot] " + text), false);
     }
 
@@ -346,12 +475,17 @@ final class Navigator {
             return;
         }
         // Our own crafting screen is allowed; any screen the player opens pauses everything.
-        if (mc.screen != null && !crafter.busy()) {
-            release();
+        if (player.getHealth() <= 0) {
+            if (afk.enabled && afk.job != null) {
+                afk.died(new Pos(player.getBlockX(), player.getBlockY(), player.getBlockZ()));
+                stop(null);
+            } else {
+                stop("Stopped: you died.");
+            }
             return;
         }
-        if (player.getHealth() <= 0) {
-            stop("Stopped: you died.");
+        if (mc.screen != null && !crafter.busy() && !chores.usingScreen()) {
+            release();
             return;
         }
         ticks++;
@@ -362,6 +496,7 @@ final class Navigator {
         if (player.isUnderWater()) surfacing = 5;
         else if (surfacing > 0) surfacing--;
         drawOres();
+        if (showPath) drawRoute();
         // Out of our depth, keep treading water even while standing by; steering may override this.
         if (player.isInWater() && deepWater(player)) press(mc.options.keyJump);
         if (task == Task.BUILD) {
@@ -392,6 +527,7 @@ final class Navigator {
 
         if (survival.tick(grid, feet)) {
             crafter.cancel(); // can't move with a crafting screen open
+            if (chores.usingScreen()) player.closeContainer();
             if (!defending) say("In danger: dealing with it, then carrying on.");
             defending = true;
             return;
@@ -407,12 +543,28 @@ final class Navigator {
         if (task != Task.BUILD && ticks % 40 == 1) scanHazards();
         if (!crafter.busy()) kit.equip();
         if (craftTick(grid, feet)) return;
-        if (task == Task.MINE && mustTurnBack(player)) return;
+        if (task == Task.MINE && chores.job() == Chores.Job.NONE) {
+            if (ownTable != null) {
+                chores.takeTable(ownTable);
+                ownTable = null;
+            } else if (mustTurnBack(player)) {
+                return;
+            }
+        }
         if (autoEat && eat(player)) return;
         if (task == Task.MINE && kit.light(grid, feet)) return;
-        if (dropJunk && task != Task.BUILD && junkTick(player)) return;
+        if (dropJunk && task != Task.BUILD && !chores.usingScreen() && junkTick(player)) return;
 
-        if (task == Task.MINE && mineTick(grid, feet)) return;
+        if (task == Task.MINE) {
+            if (chores.job() != Chores.Job.NONE) {
+                if (chores.tick(grid, feet)) {
+                    path = List.of();
+                    return;
+                }
+            } else if (mineTick(grid, feet)) {
+                return;
+            }
+        }
         if (task == Task.BUILD && builder.tick(grid, feet)) return;
 
         if (task == Task.FOLLOW) {
@@ -442,7 +594,6 @@ final class Navigator {
             if (!plan(grid, feet)) return;
         }
         walk(grid, feet);
-        if (showPath && ticks % 10 == 0) drawPath();
     }
 
     /** We keep coming back to the same spot: shut that way off, and give up on the target if it persists. */
@@ -501,10 +652,11 @@ final class Navigator {
                 pickaxe = null;
                 noSpare = true;
             }
+            if (!crafter.busy()) ownTable = crafter.takePlaced();
             path = List.of();
             return true;
         }
-        if (task != Task.MINE || ticks % 10 != 0) return false;
+        if (task != Task.MINE || ticks % 10 != 0 || chores.usingScreen()) return false;
         String held = null, worn = null;
         for (int i = 0; i < 36; i++) {
             String name = Crafter.id(mc.player.getInventory().getItem(i));
@@ -516,6 +668,8 @@ final class Navigator {
                     continue;
                 }
                 if (name.equals(pickaxe)) return false;
+                var state = mineBlock.defaultBlockState();
+                if (state.requiresCorrectToolForDrops() && !stack.isCorrectToolForDrops(state)) continue;
                 held = name;
             }
         }
@@ -525,8 +679,12 @@ final class Navigator {
             return false;
         }
         if (!mc.player.onGround()) return false;
+        if (crafter.canMake(pickaxe)) {
+            // Make sure the results have somewhere to go.
+            for (int i = 0; i < 3 && loot.freeSlots() < 3; i++) makeRoom();
+        }
         if (crafter.start(pickaxe, grid, feet)) {
-            say("Pickaxe worn out or gone: crafting a new one.");
+            say("Crafting a pickaxe.");
             return true;
         }
         say("Can't make a replacement pickaxe: not enough materials. Carrying on.");
@@ -612,7 +770,14 @@ final class Navigator {
                     result.complete(), stalled, result.path().stream().limit(8).toList());
         }
         if (result.path().size() < 2 || stalled) {
-            if (task == Task.MINE) {
+            if (task == Task.MINE && chores.job() == Chores.Job.DEPOSIT) {
+                stop("Can't find a way back to the chest at home.");
+            } else if (task == Task.MINE && chores.job() != Chores.Job.NONE) {
+                chores.reset();
+                goal = null;
+                path = List.of();
+                bestGoalEstimate = Double.MAX_VALUE;
+            } else if (task == Task.MINE) {
                 if (chasing != null) {
                     loot.giveUp();
                     chasing = null;
@@ -752,7 +917,9 @@ final class Navigator {
             camera.look(yawTo(aimX, aimZ), 10 + (float) Math.max(-20, Math.min(30, (feet.y() - to.y()) * 20)));
             // Turn first on sharp corners, so we don't drift off ledges.
             if (camera.facing(flat < 1.5 ? 30 : 55)) keys.keyUp.setDown(true);
-            if (flat > 4 && camera.facing(12) && !player.isInWater()) keys.keySprint.setDown(true);
+            if ((flat > 4 || runway(to) >= 3) && camera.facing(20) && !player.isInWater()) {
+                keys.keySprint.setDown(true);
+            }
         }
         boolean stepUp = to.y() > feet.y() && player.onGround() && flat < 1.4;
         // Deep water (nothing to stand on) needs treading to keep the head out; shallow water needs no
@@ -767,12 +934,27 @@ final class Navigator {
         keys.keyShift.setDown(dive);
     }
 
+    /** How far the route carries straight on without going down, from here: room to break into a run. */
+    private double runway(Pos to) {
+        LocalPlayer player = mc.player;
+        double dx = to.x() + 0.5 - player.getX(), dz = to.z() + 0.5 - player.getZ();
+        double heading = Math.atan2(dz, dx), far = Math.hypot(dx, dz);
+        for (int i = index + 1; i < Math.min(path.size(), index + 6); i++) {
+            Pos a = path.get(i - 1), b = path.get(i);
+            double turn = Math.atan2(b.z() - a.z(), b.x() - a.x()) - heading;
+            if (b.y() < a.y() || Math.abs(Math.IEEEremainder(turn, Math.PI * 2)) > 0.5) break;
+            far += Math.hypot(b.x() - a.x(), b.z() - a.z());
+        }
+        return far;
+    }
+
     /** Returns true while this tick is spent on mining work that needs no path. */
     private boolean mineTick(WorldGrid grid, Pos feet) {
         // Note every vein block that has gone, including ones broken on the way, so their drops are fetched.
         for (Pos p : List.copyOf(vein)) {
             if (!p.equals(mineTarget) && !matches(grid.state(p).getBlock())) {
                 loot.mined(p);
+                oreMap.changed(p);
                 vein.remove(p);
                 veinStarted = true;
                 lootWait = 12;
@@ -780,6 +962,7 @@ final class Navigator {
         }
         if (mineTarget != null && !matches(grid.state(mineTarget).getBlock())) {
             loot.mined(mineTarget);
+            oreMap.changed(mineTarget);
             lootWait = 12;
             vein.remove(mineTarget);
             veinStarted = true;
@@ -1423,35 +1606,76 @@ final class Navigator {
         veins = Veins.group(found.subList(0, Math.min(found.size(), 400)));
     }
 
-    /** Boxes on every vein block and a line from the player to each vein, visible through walls. */
+    /** Boxes on every ore the game has shown us, and a line from the player to each nearby vein. */
     private void drawOres() {
         if (task != Task.MINE) return;
+        oreMap.tick(state -> matches(state.getBlock()));
         if (ticks % 40 == 1) findVeins();
+        if (ticks % 10 == 2) {
+            BlockPos me = mc.player.blockPosition();
+            shown = Veins.group(oreMap.nearest(new Pos(me.getX(), me.getY(), me.getZ())));
+        }
         Vec3 eye = mc.player.getEyePosition();
         Vec3 origin = eye.add(mc.player.getViewVector(1.0F)).add(0, -0.3, 0);
         try (var scope = mc.collectPerTickGizmos()) {
             int lines = 0;
-            for (List<Pos> group : veins) {
+            for (List<Pos> group : shown) {
                 Pos nearest = null;
                 int colour = VEIN_COLOURS[Math.floorMod(group.get(0).hashCode(), VEIN_COLOURS.length)];
                 for (Pos p : group) {
-                    if (!matches(mc.level.getBlockState(WorldGrid.toBlock(p)).getBlock())) continue;
+                    // Remembered ores in unloaded chunks stay drawn; mined ones don't.
+                    BlockPos block = WorldGrid.toBlock(p);
+                    if (mc.level.getChunkSource().hasChunk(p.x() >> 4, p.z() >> 4)
+                            && !matches(mc.level.getBlockState(block).getBlock())) continue;
                     if (nearest == null) nearest = p; // groups are listed nearest first
                     if (!p.equals(mineTarget)) {
                         boolean givenUp = abandoned.contains(p) || skipped.contains(p) || dangerous(p);
-                        Gizmos.cuboid(WorldGrid.toBlock(p), GizmoStyle.stroke(givenUp ? 0xFF808080 : colour))
-                                .setAlwaysOnTop();
+                        Gizmos.cuboid(block, GizmoStyle.stroke(givenUp ? 0xFF808080 : colour)).setAlwaysOnTop();
                     }
                 }
-                if (nearest != null && lines++ < 24) {
+                if (nearest != null && lines++ < 12) {
                     Gizmos.line(origin, Vec3.atCenterOf(WorldGrid.toBlock(nearest)), colour).setAlwaysOnTop();
                 }
             }
             if (mineTarget != null) {
                 Gizmos.cuboid(WorldGrid.toBlock(mineTarget), GizmoStyle.stroke(0xFFFF3030, 4.0F)).setAlwaysOnTop();
-                Gizmos.line(origin, Vec3.atCenterOf(WorldGrid.toBlock(mineTarget)), 0xFFFF3030, 4.0F)
-                        .setAlwaysOnTop();
             }
+        }
+    }
+
+    private List<List<Pos>> shown = List.of();
+
+    /**
+     * The route ahead, after Baritone: a see-through line that fades into the distance, boxes on what will
+     * be broken (red) or placed (green), and a marker where it ends.
+     */
+    private void drawRoute() {
+        if (task == Task.IDLE || path.isEmpty() || index >= path.size()) return;
+        WorldGrid grid = new WorldGrid(mc.level);
+        try (var scope = mc.collectPerTickGizmos()) {
+            Vec3 from = mc.player.position().add(0, 0.15, 0);
+            int last = Math.min(path.size(), index + 48);
+            for (int i = Math.max(1, index); i < last; i++) {
+                Pos p = path.get(i), before = path.get(i - 1);
+                Vec3 to = new Vec3(p.x() + 0.5, p.y() + 0.15, p.z() + 0.5);
+                int ahead = i - index;
+                int alpha = ahead < 24 ? 0xFF : Math.max(0x30, 0xFF - (ahead - 24) * 9);
+                Gizmos.line(from, to, alpha << 24 | 0xFF2020, 5.0F).setAlwaysOnTop();
+                from = to;
+                if (ahead >= 16) continue;
+                for (int y = Math.max(p.y(), before.y()) + 1; y >= p.y(); y--) {
+                    Pos cell = new Pos(p.x(), y, p.z());
+                    if (grid.cell(cell) == Cell.SOLID) {
+                        Gizmos.cuboid(WorldGrid.toBlock(cell), GizmoStyle.stroke(0xFFFF6020, 2.5F)).setAlwaysOnTop();
+                    }
+                }
+                if (p.y() >= before.y() && grid.cell(before) != Cell.WATER && grid.cell(p) != Cell.WATER
+                        && grid.cell(p.down()) == Cell.OPEN) {
+                    Gizmos.cuboid(WorldGrid.toBlock(p.down()), GizmoStyle.stroke(0xFF30FF30, 2.5F)).setAlwaysOnTop();
+                }
+            }
+            Pos end = path.get(path.size() - 1);
+            Gizmos.cuboid(WorldGrid.toBlock(end), GizmoStyle.stroke(0xFF30FF30, 3.0F)).setAlwaysOnTop();
         }
     }
 
@@ -1472,12 +1696,5 @@ final class Navigator {
         mc.options.keyAttack.setDown(false);
         mc.options.keyUse.setDown(false);
         holdingKeys = false;
-    }
-
-    private void drawPath() {
-        for (int i = index; i < Math.min(path.size(), index + 40); i++) {
-            Pos p = path.get(i);
-            mc.level.addParticle(ParticleTypes.END_ROD, p.x() + 0.5, p.y() + 0.2, p.z() + 0.5, 0, 0, 0);
-        }
     }
 }

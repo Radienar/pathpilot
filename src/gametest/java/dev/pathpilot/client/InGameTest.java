@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.function.Predicate;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -154,7 +155,7 @@ public class InGameTest implements FabricClientGameTest {
 
             scenario("goes home when the inventory is full", () -> {
                 give("iron_pickaxe 1");
-                give("dirt 2240");
+                give("oak_fence 2240");
                 set(14, 0, 0, "iron_ore");
                 context.waitTicks(10);
                 context.runOnClient(mc -> {
@@ -254,16 +255,114 @@ public class InGameTest implements FabricClientGameTest {
                 return until(mc -> has(mc, "raw_iron"), 900)
                         && context.computeOnClient(mc -> !gone(mc, 60, 0, 0));
             });
+
+            scenario("crafts a pickaxe with a full inventory and takes the table back", () -> {
+                give("oak_log 3");
+                give("cobblestone 384");
+                give("oak_fence 1856");
+                set(10, 0, 0, "iron_ore");
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                return until(mc -> has(mc, "raw_iron") && has(mc, "stone_pickaxe") && has(mc, "crafting_table"), 1500)
+                        && context.computeOnClient(mc -> BlockPos
+                                .betweenClosedStream(base.offset(-6, -1, -6), base.offset(16, 3, 6))
+                                .noneMatch(p -> mc.level.getBlockState(p).is(Blocks.CRAFTING_TABLE)));
+            });
+
+            scenario("unloads into the chest at home and goes back to mining", () -> {
+                give("iron_pickaxe 1");
+                give("oak_fence 2240");
+                set(-8, 0, 0, "chest");
+                set(12, 0, 0, "iron_ore");
+                start(nav -> {
+                    nav.afk.enabled = true;
+                    nav.mine(Blocks.IRON_ORE);
+                    nav.home = new Pos(base.getX() - 7, base.getY(), base.getZ());
+                });
+                return until(mc -> has(mc, "raw_iron") && !has(mc, "oak_fence"), 1200)
+                        && context.computeOnClient(mc -> PathPilotClient.active.chores.deposits == 1);
+            });
+
+            scenario("respawns, fetches its things and carries on", () -> {
+                command("spawnpoint @a " + base.getX() + " " + base.getY() + " 0");
+                give("iron_pickaxe 1");
+                set(40, 0, 0, "iron_ore");
+                start(nav -> {
+                    nav.afk.enabled = true;
+                    nav.mine(Blocks.IRON_ORE);
+                });
+                context.waitTicks(60);
+                command("kill @a");
+                context.waitTicks(20);
+                return until(mc -> mc.player.getHealth() > 0 && has(mc, "iron_pickaxe") && has(mc, "raw_iron"), 1800);
+            });
+
+            scenario("draws the route it is about to take", () -> {
+                give("iron_pickaxe 1");
+                give("cobblestone 64");
+                fill(8, 0, -30, 9, 3, 30, "stone");
+                fill(14, -3, -30, 17, -1, 30, "air");
+                set(24, 0, 0, "iron_ore");
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                context.waitTicks(25);
+                context.takeScreenshot("path-line");
+                return until(mc -> has(mc, "raw_iron"), 1500);
+            });
         }
+        reconnects();
         if (!failures.isEmpty()) throw new AssertionError("Failed in game: " + failures);
+    }
+
+    /** Gets kicked from a real server with AFK mode on. */
+    private void reconnects() {
+        try (TestDedicatedServerContext server = context.worldBuilder().createServer()) {
+            server.connect();
+            context.waitTicks(100);
+            server.runCommand("give @a minecraft:iron_pickaxe 1");
+            server.runCommand("execute at @p run setblock ~40 ~ ~ minecraft:iron_ore");
+            context.waitTicks(20);
+            context.runOnClient(mc -> {
+                Afk.firstRetrySeconds = 2;
+                PathPilotClient.active.afk.enabled = true;
+                PathPilotClient.active.mine(Blocks.IRON_ORE);
+            });
+            context.waitTicks(20);
+            server.runCommand("kick @a");
+            boolean left = waitFor(mc -> mc.level == null, 200);
+            boolean back = left && waitFor(mc -> mc.level != null && mc.player != null
+                    && PathPilotClient.active.running(), 1200);
+            boolean passed = back && waitFor(mc -> has(mc, "raw_iron"), 900);
+            System.out.println((passed ? "INGAME PASS " : "INGAME FAIL ")
+                    + "rejoins the server after being kicked [left " + left + ", back " + back + "]");
+            if (!passed) failures.add("rejoins the server after being kicked");
+            reset();
+            context.runOnClient(mc -> mc.disconnectFromWorld(net.minecraft.client.multiplayer.ClientLevel
+                    .DEFAULT_QUIT_MESSAGE));
+            context.waitTicks(40);
+        }
+    }
+
+    private boolean waitFor(Predicate<Minecraft> done, int ticks) {
+        for (int i = 0; i < ticks; i += 5) {
+            if (context.computeOnClient(done::test)) return true;
+            context.waitTicks(5);
+        }
+        return false;
     }
 
     private interface Scenario {
         boolean play();
     }
 
+    private void reset() {
+        context.runOnClient(mc -> {
+            PathPilotClient.active.afk.enabled = false;
+            PathPilotClient.active.halt(null);
+            PathPilotClient.active.home = null;
+        });
+    }
+
     private void scenario(String name, Scenario scenario) {
-        context.runOnClient(mc -> PathPilotClient.active.stop(null));
+        reset();
         base = new BlockPos(++arena * 400, -60, 0);
         command("tp @a " + base.getX() + " " + base.getY() + " " + base.getZ());
         context.waitTicks(20);
@@ -279,7 +378,7 @@ public class InGameTest implements FabricClientGameTest {
         System.out.println((passed ? "INGAME PASS " : "INGAME FAIL ") + name + " [" + where + "]");
         context.takeScreenshot(name.replace(' ', '-'));
         if (!passed) failures.add(name);
-        context.runOnClient(mc -> PathPilotClient.active.stop(null));
+        reset();
     }
 
     private void command(String command) {

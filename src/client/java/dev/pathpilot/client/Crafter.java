@@ -31,6 +31,14 @@ final class Crafter {
     private final ArrayDeque<Step> steps = new ArrayDeque<>();
     private int wait, tries;
     private BlockPos table;
+    private Pos placed;
+
+    /** A table we put down for the last craft, to be taken back. */
+    Pos takePlaced() {
+        Pos p = placed;
+        placed = null;
+        return p;
+    }
 
     boolean busy() { return !steps.isEmpty(); }
 
@@ -73,6 +81,15 @@ final class Crafter {
             if (wanted.test(stack)) total += stack.getCount();
         }
         return total;
+    }
+
+    /** Whether the materials for this pickaxe, sticks and a table are all to hand. */
+    boolean canMake(String pickaxe) {
+        String tier = pickaxe.substring(0, pickaxe.indexOf('_'));
+        int planks = (count(named("stick")) < 2 ? 2 : 0) + (count(named("crafting_table")) == 0 ? 4 : 0)
+                + (tier.equals("wooden") ? 3 : 0);
+        return count(LOG) >= Math.max(0, (planks - count(PLANKS) + 3) / 4)
+                && (tier.equals("wooden") || count(material(tier)) >= 3);
     }
 
     /** Plans the crafting of a pickaxe like the given one. False if materials are missing. */
@@ -159,6 +176,7 @@ final class Crafter {
                     Vec3.atCenterOf(below).add(0, 0.5, 0), Direction.UP, below, false));
             table = WorldGrid.toBlock(spot);
             WorldGrid.PLACED.add(spot);
+            placed = spot;
             return true;
         }
         return false;
