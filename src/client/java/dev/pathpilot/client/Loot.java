@@ -130,7 +130,7 @@ final class Loot {
     }
 
     /**
-     * Something that can go when room is needed: junk first, then building blocks beyond two stacks.
+     * Something that can go when room is needed: junk first, then building blocks beyond one stack.
      * Tools, food, ores and anything else of value are never thrown out.
      */
     int surplusSlot() {
@@ -138,7 +138,7 @@ final class Loot {
         int blocks = 0;
         for (int i = 0; i < 36; i++) {
             ItemStack stack = mc.player.getInventory().getItem(i);
-            if (Supplies.building(stack) && (blocks += stack.getCount()) > 128) return i;
+            if (Supplies.building(stack) && (blocks += stack.getCount()) > 64) return i;
         }
         return -1;
     }

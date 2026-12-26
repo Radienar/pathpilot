@@ -278,8 +278,9 @@ public class InGameTest implements FabricClientGameTest {
                     nav.mine(Blocks.IRON_ORE);
                     nav.home = new Pos(base.getX() - 7, base.getY(), base.getZ());
                 });
-                return until(mc -> has(mc, "raw_iron") && !has(mc, "oak_fence"), 1200)
-                        && context.computeOnClient(mc -> PathPilotClient.active.chores.deposits == 1);
+                // A chest holds 27 of the 35 stacks.
+                return until(mc -> has(mc, "raw_iron") && PathPilotClient.active.chores.deposits == 1, 1200)
+                        && context.computeOnClient(mc -> stacks(mc, "oak_fence") <= 8);
             });
 
             scenario("respawns, fetches its things and carries on", () -> {
@@ -425,6 +426,15 @@ public class InGameTest implements FabricClientGameTest {
     /** Whether the ore that was put here has been mined. */
     private boolean gone(Minecraft mc, int x, int y, int z) {
         return !mc.level.getBlockState(base.offset(x, y, z)).is(Blocks.IRON_ORE);
+    }
+
+    private static int stacks(Minecraft mc, String item) {
+        int n = 0;
+        for (int i = 0; i < 36; i++) {
+            var stack = mc.player.getInventory().getItem(i);
+            if (BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath().equals(item)) n++;
+        }
+        return n;
     }
 
     private static boolean has(Minecraft mc, String item) {

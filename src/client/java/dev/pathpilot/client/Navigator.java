@@ -314,6 +314,7 @@ final class Navigator {
             bestGoalEstimate = Double.MAX_VALUE;
             goal = next;
             goalKey = next == null ? null : key;
+            mineTarget = null; // the errand replaced the route to it, so choose again afterwards
         } else if (goal == null) {
             goal = next;
         }
@@ -775,6 +776,7 @@ final class Navigator {
             } else if (task == Task.MINE && chores.job() != Chores.Job.NONE) {
                 chores.reset();
                 goal = null;
+                mineTarget = null;
                 path = List.of();
                 bestGoalEstimate = Double.MAX_VALUE;
             } else if (task == Task.MINE) {
