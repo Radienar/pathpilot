@@ -843,7 +843,7 @@ final class Navigator {
                     goal = null;
                     path = List.of();
                 } else if (mineTarget != null) {
-                    if (mineTarget.y() > feet.y() + 3 && blocks == 0) {
+                    if (mineTarget.y() > feet.y() + 3 && (!allowBuilding || Supplies.countBlocks(mc.player) == 0)) {
                         say("That ore is too high to reach without building blocks.");
                     }
                     skip();
