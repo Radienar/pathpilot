@@ -13,6 +13,12 @@ public final class Pathfinder {
      * (20 ticks in Baritone's settings), so it is dearer here, and dearer still when blocks run short.
      */
     private static final double PLACE_COST = 4.5, SCARCE_PLACE_COST = 7;
+    /** Baritone's timings in the same unit: sprinting a block is 3.56 ticks to walking's 4.63. */
+    private static final double SPRINT = 0.769;
+    /** Jumping up a block: walking time plus its jump penalty of 2 ticks. */
+    private static final double JUMP = 1.43;
+    /** Ticks to fall 0 to 3 blocks, over walking time, after 0.8 of a block to walk off the edge. */
+    private static final double[] DROP = {0, 2.0, 2.5, 2.9};
     private static final int SCARCE = 8;
     /** A route this much longer than the direct distance is worth comparing with building. */
     private static final double DETOUR_ALLOWANCE = 3;
@@ -21,7 +27,7 @@ public final class Pathfinder {
      * Ways of judging an unfinished route. Small divisors favour cheap routes; large ones favour
      * ground gained, which is what gets a tunnel started when rock is in the way.
      */
-    private static final double[] COEFFICIENTS = {1.5, 2.5, 5, 10, 25, 60};
+    private static final double[] COEFFICIENTS = {1.5, 2, 2.5, 3, 4, 5, 10, 25, 60};
     private static final double MIN_PARTIAL_DISTANCE = 4;
 
     /** complete is false when the path only gets closer to the goal. */
@@ -164,7 +170,8 @@ public final class Pathfinder {
         double[] closestScore = new double[COEFFICIENTS.length];
         Arrays.fill(closest, first);
         Arrays.fill(closestScore, goal.estimate(start));
-        double weight = canDig && !exact ? 1.8 : 1;
+        // Never guess more than the cheapest possible travel, unless tunnelling, where a greedy search pays.
+        double weight = canDig && !exact ? 1.8 : SPRINT;
         long deadline = System.nanoTime() + maxMillis * 1_000_000;
         int expanded = 0;
 
@@ -208,7 +215,11 @@ public final class Pathfinder {
                 break;
             }
         }
-        return new Search(new Result(trace(partial), false, partial.cost), partial.cost);
+        List<Pos> route = trace(partial);
+        // As Baritone does, drop the last tenth of a long unfinished route: it is the part judged least well,
+        // and a fresh search from there will do better.
+        if (route.size() > 30) route = route.subList(0, (int) (route.size() * 0.9));
+        return new Search(new Result(route, false, partial.cost), partial.cost);
     }
 
     private final Map<Pos, Double> cautions = new HashMap<>();
@@ -251,12 +262,15 @@ public final class Pathfinder {
 
             // Walk or swim straight ahead.
             double flat = clear(side) + clear(side.up());
-            if (flat < NO && supported(side)) out.accept(side, travel(side) + flat);
+            if (flat < NO && supported(side)) {
+                double pace = travel(side);
+                out.accept(side, flat == 0 && pace == 1 ? SPRINT : pace + flat);
+            }
 
             // Jump up one block.
             Pos up = side.up();
             double rise = clear(p.add(0, 2, 0)) + clear(up) + clear(up.up());
-            if (rise < NO && grid.cell(side) == Cell.SOLID && canRise(p, side, swimming)) out.accept(up, 2 + rise);
+            if (rise < NO && grid.cell(side) == Cell.SOLID && canRise(p, side, swimming)) out.accept(up, JUMP + rise);
 
             // Dig a stair step downward, safer than sinking a shaft.
             Pos step = side.down();
@@ -271,7 +285,7 @@ public final class Pathfinder {
                 for (int fall = 1; fall <= MAX_WATER_DROP && passable(below); fall++, below = below.down()) {
                     // Water breaks a fall of any height; solid ground only a short one.
                     if (grid.cell(below) == Cell.WATER || (fall <= MAX_DROP && supported(below))) {
-                        out.accept(below, 1 + fall * 0.5);
+                        out.accept(below, fall <= MAX_DROP ? DROP[fall] : DROP[MAX_DROP] + (fall - MAX_DROP) * 0.3);
                         break;
                     }
                 }
@@ -285,7 +299,8 @@ public final class Pathfinder {
                 if (passable(to) && passable(to.up()) && supported(to)
                         && passable(a) && passable(a.up()) && passable(b) && passable(b.up())
                         && supported(a) && supported(b)) {
-                    out.accept(to, 1.414 * travel(to));
+                    double pace = travel(to);
+                    out.accept(to, 1.414 * (pace == 1 ? SPRINT : pace));
                 }
             }
         }
