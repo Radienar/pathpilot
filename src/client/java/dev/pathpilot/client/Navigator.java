@@ -909,6 +909,7 @@ final class Navigator {
         List<Pos> joined = new ArrayList<>(path.subList(Math.max(0, index - 1), path.size()));
         joined.addAll(result.path().subList(1, result.path().size()));
         index = Math.min(index, 1);
+        LOG.info("Planned ahead: joined {} more steps from {}", result.path().size() - 1, start);
         path = previousRoute = joined;
         routeComplete = result.complete();
         double estimate = goal.estimate(start);

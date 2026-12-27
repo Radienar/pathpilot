@@ -78,8 +78,15 @@ It puts on armour, holds a shield in the off hand and uses your best sword or ax
   amethyst blocks, sculk, odd dirt types, moss, rotten flesh, poisonous potatoes, spider eyes and seeds.
 
 ## Veins and targets
-While mining, matching ores in all loaded chunks are boxed (up to the 900 nearest), coloured by vein, and the
-boxes update as you dig. Ores stay marked after their chunk unloads. The current target is red.
+While mining, matching ores in all loaded chunks are tracked. The nearest 64 get a box each, coloured by vein,
+and up to 64 veins further off get one box around the whole vein, which keeps drawing light. They update as you
+dig, and stay marked after their chunk unloads. The current target is red.
+
+## How routes are found
+The route search follows the design of Baritone's (written afresh, not copied): it runs off the game thread,
+costs moves by how long they take, takes the best partial route when it can't finish in time, and works out the
+next stretch while you are still walking the current one. It does not do parkour jumps, ladders and vines,
+water-bucket landings or elytra flight.
 Grey boxes are ores it has given up on. Targets are picked within 64 blocks, one vein at a time.
 A vein it gives up on is not picked again until you restart mining.
 
