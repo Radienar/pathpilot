@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Predicate;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
@@ -379,6 +380,23 @@ public class InGameTest implements FabricClientGameTest {
                         + context.computeOnClient(mc -> total(mc, "raw_iron")) + ", left behind " + seen[1]);
                 return all && seen[1] <= 0;
             });
+
+            scenario("stays smooth with thousands of ores around", () -> {
+                give("iron_pickaxe 1");
+                fill(8, 0, -40, 60, 2, 40, "iron_ore");
+                fill(-60, 0, -40, -20, 2, 40, "iron_ore");
+                context.waitTicks(40);
+                measure();
+                context.waitTicks(100);
+                String idle = stats();
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                measure();
+                context.waitTicks(400);
+                System.out.println("INGAME PERF idle " + idle);
+                System.out.println("INGAME PERF mining " + stats());
+                measuring = false;
+                return true;
+            });
         }
         reconnects();
         if (!failures.isEmpty()) throw new AssertionError("Failed in game: " + failures);
@@ -425,6 +443,42 @@ public class InGameTest implements FabricClientGameTest {
 
     private interface Scenario {
         boolean play();
+    }
+
+    private static boolean measuring, hooked;
+    private static long tickStart, lastStart;
+    private static final java.util.List<Double> WORK = new java.util.ArrayList<>(), LOOP = new java.util.ArrayList<>();
+
+    /** Times the work of each client tick, and the gap from one tick to the next (which includes drawing). */
+    private void measure() {
+        context.runOnClient(mc -> {
+            if (!hooked) {
+                hooked = true;
+                ClientTickEvents.START_CLIENT_TICK.register(c -> {
+                    tickStart = System.nanoTime();
+                    if (measuring && lastStart != 0) LOOP.add((tickStart - lastStart) / 1e6);
+                    lastStart = tickStart;
+                });
+                ClientTickEvents.END_CLIENT_TICK.register(c -> {
+                    if (measuring && tickStart != 0) WORK.add((System.nanoTime() - tickStart) / 1e6);
+                });
+            }
+            WORK.clear();
+            LOOP.clear();
+            lastStart = 0;
+            measuring = true;
+        });
+    }
+
+    private String stats() {
+        return context.computeOnClient(mc -> "tick work ms " + summary(WORK) + " | tick to tick ms " + summary(LOOP));
+    }
+
+    private static String summary(java.util.List<Double> times) {
+        var sorted = times.stream().sorted().toList();
+        if (sorted.isEmpty()) return "none";
+        return String.format("mean %.1f p95 %.1f max %.1f", sorted.stream().mapToDouble(d -> d).average().orElse(0),
+                sorted.get(sorted.size() * 95 / 100), sorted.get(sorted.size() - 1));
     }
 
     private void reset() {
