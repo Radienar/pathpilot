@@ -12,7 +12,7 @@ public final class Pathfinder {
      * Costs are in "blocks walked" (about 4.6 ticks each). Placing uses up a block as well as time
      * (20 ticks in Baritone's settings), so it is dearer here, and dearer still when blocks run short.
      */
-    private static final double PLACE_COST = 4.5, SCARCE_PLACE_COST = 7;
+    private static final double PLACE_COST = 3.4, SCARCE_PLACE_COST = 5.4;
     /** Baritone's timings in the same unit: sprinting a block is 3.56 ticks to walking's 4.63. */
     private static final double SPRINT = 0.769;
     /** Jumping up a block: walking time plus its jump penalty of 2 ticks. */
@@ -125,7 +125,7 @@ public final class Pathfinder {
         Search walking = search(start, goal, maxNodes, maxMillis, 0);
         if (blocks == 0) return walking.result;
         boolean walks = walking.result.complete();
-        if (walks && walking.cost <= goal.estimate(start) + DETOUR_ALLOWANCE) return walking.result;
+        if (walks && walking.cost <= goal.estimate(start) * SPRINT + DETOUR_ALLOWANCE) return walking.result;
 
         Search building = search(start, goal, maxNodes, maxMillis, blocks);
         if (building.result.complete()) {
