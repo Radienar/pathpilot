@@ -769,6 +769,8 @@ final class Navigator {
 
     /** The search for the route from here, and the one for the stretch after the current route ends. */
     private Job pending, ahead;
+    /** How many times a stretch planned ahead has been joined on. */
+    int joins;
     private Pos followedAt;
     /** A route end we already searched beyond, so it isn't asked about over and over. */
     private Pos searchedFrom;
@@ -909,6 +911,7 @@ final class Navigator {
         List<Pos> joined = new ArrayList<>(path.subList(Math.max(0, index - 1), path.size()));
         joined.addAll(result.path().subList(1, result.path().size()));
         index = Math.min(index, 1);
+        joins++;
         LOG.info("Planned ahead: joined {} more steps from {}", result.path().size() - 1, start);
         path = previousRoute = joined;
         routeComplete = result.complete();

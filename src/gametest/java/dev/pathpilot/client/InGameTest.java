@@ -397,6 +397,30 @@ public class InGameTest implements FabricClientGameTest {
                 measuring = false;
                 return true;
             });
+
+            scenario("walks a long way without stopping to think", () -> {
+                int before = context.computeOnClient(mc -> PathPilotClient.active.joins);
+                start(nav -> nav.goTo(new Pos(base.getX(), base.getY(), base.getZ() + 220)));
+                // Longest run of ticks standing still once under way.
+                int[] still = {0, 0};
+                double[] last = {0, 0};
+                boolean[] moving = {false};
+                boolean arrived = false;
+                for (int i = 0; i < 1200 && !arrived; i++) {
+                    context.waitTicks(1);
+                    double[] at = context.computeOnClient(mc -> new double[] {mc.player.getX(), mc.player.getZ()});
+                    boolean moved = Math.hypot(at[0] - last[0], at[1] - last[1]) > 0.02;
+                    moving[0] |= moved && i > 0;
+                    still[0] = moving[0] && !moved ? still[0] + 1 : 0;
+                    last = at;
+                    arrived = at[1] - base.getZ() > 219;
+                    if (!arrived) still[1] = Math.max(still[1], still[0]);
+                }
+                int joined = context.computeOnClient(mc -> PathPilotClient.active.joins) - before;
+                System.out.println("INGAME journey: arrived " + arrived + ", joined " + joined + ", longest stop "
+                        + still[1] + " ticks");
+                return arrived && joined > 0 && still[1] <= 10;
+            });
         }
         reconnects();
         if (!failures.isEmpty()) throw new AssertionError("Failed in game: " + failures);
