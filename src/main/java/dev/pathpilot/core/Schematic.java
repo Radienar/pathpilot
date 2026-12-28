@@ -32,6 +32,24 @@ public final class Schematic {
         states[(y * length + z) * width + x] = air ? null : state;
     }
 
+    /** A copy mirrored east-west (first) and then turned clockwise in quarter turns, seen from above. */
+    public Schematic transformed(int turns, boolean mirror) {
+        int quarter = Math.floorMod(turns, 4);
+        boolean swap = quarter % 2 == 1;
+        Schematic out = new Schematic(swap ? length : width, height, swap ? width : length);
+        for (int y = 0; y < height; y++) {
+            for (int z = 0; z < length; z++) {
+                for (int x = 0; x < width; x++) {
+                    int mx = mirror ? width - 1 - x : x;
+                    int nx = quarter == 0 ? mx : quarter == 1 ? length - 1 - z : quarter == 2 ? width - 1 - mx : z;
+                    int nz = quarter == 0 ? z : quarter == 1 ? mx : quarter == 2 ? length - 1 - z : width - 1 - mx;
+                    out.set(nx, y, nz, get(x, y, z));
+                }
+            }
+        }
+        return out;
+    }
+
     /** Sponge .schem block data: one variable-length integer per block. */
     public static int[] varints(byte[] data, int count) {
         int[] out = new int[count];

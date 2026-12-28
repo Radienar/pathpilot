@@ -26,6 +26,8 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.phys.AABB;
@@ -56,8 +58,15 @@ final class Builder {
     private Set<Pos> spots = Set.of();
     private final java.util.Random random = new java.util.Random();
 
+    /** Cheap blocks that stay put, for plugging water and lava. */
+    static final List<Item> FILLER = List.of(Items.COBBLESTONE, Items.COBBLED_DEEPSLATE, Items.DIRT,
+            Items.STONE, Items.NETHERRACK, Items.ANDESITE, Items.DIORITE, Items.GRANITE, Items.TUFF);
+
     private final Minecraft mc = Minecraft.getInstance();
     private final Navigator nav;
+    private final Restock restock;
+    private int turns;
+    private boolean mirror;
 
     private BlockState[] wanted;
     private boolean[] ignored;
@@ -70,42 +79,68 @@ final class Builder {
     private List<Work> work = List.of();
     private int retries, unfinished, nextScan, nextPlace;
 
-    Builder(Navigator nav) { this.nav = nav; }
+    Builder(Navigator nav) {
+        this.nav = nav;
+        this.restock = new Restock(nav);
+    }
+
+    /** A schematic as block states, turned and mirrored like the positions already were. */
+    record Blueprint(BlockState[] wanted, boolean[] ignored, int unknown) {
+        static Blueprint read(Schematic schematic, int turns, boolean mirror) {
+            BlockState[] wanted = new BlockState[schematic.volume()];
+            boolean[] ignored = new boolean[schematic.volume()];
+            Map<String, BlockState> parsed = new HashMap<>();
+            Rotation rotation = Rotation.values()[Math.floorMod(turns, 4)];
+            int unknown = 0;
+            for (int y = 0, i = 0; y < schematic.height; y++) {
+                for (int z = 0; z < schematic.length; z++) {
+                    for (int x = 0; x < schematic.width; x++, i++) {
+                        String text = schematic.get(x, y, z);
+                        if (text == null) continue;
+                        if (text.equals(Schematic.IGNORE)) {
+                            ignored[i] = true;
+                            continue;
+                        }
+                        BlockState state = parsed.computeIfAbsent(text, t -> {
+                            BlockState read = parse(t);
+                            if (read == null) return null;
+                            if (mirror) read = read.mirror(Mirror.FRONT_BACK);
+                            return read.rotate(rotation);
+                        });
+                        // Fluids can't be placed by hand, and the other half of a door or bed places itself.
+                        if (state == null || state.getBlock().asItem() == Items.AIR || secondHalf(state)) {
+                            ignored[i] = true;
+                            if (state == null) unknown++;
+                            continue;
+                        }
+                        wanted[i] = state;
+                    }
+                }
+            }
+            return new Blueprint(wanted, ignored, unknown);
+        }
+    }
+
+    boolean usingScreen() { return restock.usingScreen(); }
+
+    /** Stop any trip to the supply chests. */
+    void cancel() { restock.cancel(); }
 
     /** Returns null on success, or why the schematic can't be used. */
-    String start(Schematic schematic, Pos origin, boolean clearAir, boolean clearing) {
-        wanted = new BlockState[schematic.volume()];
-        ignored = new boolean[schematic.volume()];
+    String start(Schematic schematic, Pos origin, boolean clearAir, boolean clearing, int turns, boolean mirror) {
+        Blueprint print = Blueprint.read(schematic, turns, mirror);
+        wanted = print.wanted();
+        ignored = print.ignored();
         width = schematic.width;
         height = schematic.height;
         length = schematic.length;
         this.origin = origin;
         this.clearAir = clearAir;
         this.clearing = clearing;
-        Map<String, BlockState> parsed = new HashMap<>();
+        int unknown = print.unknown();
         Set<String> items = new HashSet<>();
-        int unknown = 0;
-        for (int y = 0; y < height; y++) {
-            for (int z = 0; z < length; z++) {
-                for (int x = 0; x < width; x++) {
-                    String text = schematic.get(x, y, z);
-                    if (text == null) continue;
-                    int i = (y * length + z) * width + x;
-                    if (text.equals(Schematic.IGNORE)) {
-                        ignored[i] = true;
-                        continue;
-                    }
-                    BlockState state = parsed.computeIfAbsent(text, Builder::parse);
-                    // Fluids can't be placed by hand, and the other half of a door or bed places itself.
-                    if (state == null || state.getBlock().asItem() == Items.AIR || secondHalf(state)) {
-                        ignored[i] = true;
-                        if (state == null) unknown++;
-                        continue;
-                    }
-                    wanted[i] = state;
-                    items.add(BuiltInRegistries.ITEM.getKey(state.getBlock().asItem()).getPath());
-                }
-            }
+        for (BlockState state : wanted) {
+            if (state != null) items.add(BuiltInRegistries.ITEM.getKey(state.getBlock().asItem()).getPath());
         }
         // Don't use the schematic's own materials up as scaffolding.
         Supplies.RESERVED.clear();
@@ -128,7 +163,7 @@ final class Builder {
         return unknown > 0 ? unknown + " blocks use unknown types and will be skipped." : null;
     }
 
-    private static BlockState parse(String text) {
+    static BlockState parse(String text) {
         try {
             return BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK, text, false).blockState();
         } catch (CommandSyntaxException e) {
@@ -148,8 +183,10 @@ final class Builder {
 
     String status() {
         if (width == 0) return "No build";
+        if (restock.busy()) return "Restocking from your supply chest";
         int done = clearing ? height - layer : layer + 1;
-        return (clearing ? "Clearing" : "Building") + " layer " + Math.min(done, height) + "/" + height;
+        return (clearing ? "Clearing" : "Building") + " layer " + Math.max(1, Math.min(done, height)) + "/" + height
+                + (work.isEmpty() ? "" : ", " + work.size() + " to do");
     }
 
     private void forget() {
@@ -162,6 +199,14 @@ final class Builder {
 
     /** Returns true while working from where we stand; false to let the navigator walk. */
     boolean tick(WorldGrid grid, Pos feet) {
+        if (restock.busy()) {
+            boolean here = restock.tick(grid, feet);
+            if (!restock.busy()) {
+                forget();
+                work = List.of();
+            }
+            return here;
+        }
         if (work.isEmpty() || nextScan-- <= 0) {
             work = scan(grid);
             nextScan = 10;
@@ -178,6 +223,13 @@ final class Builder {
 
         List<Work> near = new ArrayList<>(work);
         near.sort(Comparator.comparingDouble(w -> w.pos().distance(feet)));
+        // While clearing, liquids are plugged before anything next to them is opened up.
+        if (clearing ? placeSome(grid, near) || digSome(grid, feet, near)
+                : digSome(grid, feet, near) || placeSome(grid, near)) return true;
+        return travel(grid, feet, near);
+    }
+
+    private boolean digSome(WorldGrid grid, Pos feet, List<Work> near) {
         for (Work w : near) {
             if (!w.dig() || deferred.contains(w.pos()) || !stillNeeded(grid, w)) continue;
             // Don't open a drop under our own feet.
@@ -190,6 +242,10 @@ final class Builder {
                 return true;
             }
         }
+        return false;
+    }
+
+    private boolean placeSome(WorldGrid grid, List<Work> near) {
         // Farthest first, as a person would, so new blocks don't hide the ones behind them.
         for (int i = near.size() - 1; i >= 0; i--) {
             Work w = near.get(i);
@@ -205,7 +261,7 @@ final class Builder {
             placeTick(grid);
             return true;
         }
-        return travel(grid, feet, near);
+        return false;
     }
 
     /** Nothing can be done from here: go to a spot from which something really can be. */
@@ -294,6 +350,10 @@ final class Builder {
 
     /** The navigator couldn't get to the chosen work: set it aside for now. */
     void unreachable() {
+        if (restock.busy()) {
+            restock.unreachable();
+            return;
+        }
         deferred.addAll(goalWork);
         goalWork.clear();
         spots = Set.of();
@@ -302,6 +362,12 @@ final class Builder {
 
     private void giveUpOnRest() {
         if (!missing.isEmpty()) {
+            if (!nav.supplyChests.isEmpty()) {
+                Map<Item, Integer> want = stillToGet();
+                missing.forEach((item, n) -> want.merge(item, n, Math::max));
+                restock.start(want, this::shortage);
+                return;
+            }
             StringBuilder list = new StringBuilder();
             missing.forEach((item, n) -> list.append(' ').append(n).append(' ')
                     .append(BuiltInRegistries.ITEM.getKey(item).getPath()).append(','));
@@ -322,9 +388,61 @@ final class Builder {
         advance();
     }
 
+    /** What the rest of the build needs beyond what is carried. */
+    private Map<Item, Integer> stillToGet() {
+        Map<Item, Integer> need = new HashMap<>();
+        WorldGrid world = new WorldGrid(mc.level);
+        for (int i = 0; i < wanted.length; i++) {
+            if (wanted[i] == null) continue;
+            Pos p = origin.add(i % width, i / (width * length), (i / width) % length);
+            if (!matches(world.state(p), wanted[i])) need.merge(wanted[i].getBlock().asItem(), 1, Integer::sum);
+        }
+        for (ItemStack stack : mc.player.getInventory().getNonEquipmentItems()) {
+            need.computeIfPresent(stack.getItem(), (item, n) -> n > stack.getCount() ? n - stack.getCount() : null);
+        }
+        return need;
+    }
+
+    /** The supply chests had nothing we could use. */
+    private void shortage() {
+        StringBuilder list = new StringBuilder();
+        missing.forEach((item, n) -> list.append(' ').append(n).append(' ')
+                .append(BuiltInRegistries.ITEM.getKey(item).getPath()).append(','));
+        nav.stop("Paused: your supply chests don't have" + list.substring(0, Math.max(0, list.length() - 1))
+                + ". Fill them and press Resume.");
+    }
+
+    /** Water or lava in or around this layer would flood the hole: put a block in each such cell. */
+    private void seal(WorldGrid grid, List<Work> found) {
+        Item filler = Items.COBBLESTONE;
+        for (Item item : FILLER) {
+            if (has(item)) {
+                filler = item;
+                break;
+            }
+        }
+        BlockState plug = net.minecraft.world.level.block.Block.byItem(filler).defaultBlockState();
+        for (int y = layer == 0 ? -1 : layer; y <= (layer == height - 1 ? height : layer); y++) {
+            boolean inside = y >= 0 && y < height;
+            for (int z = -1; z <= length; z++) {
+                for (int x = -1; x <= width; x++) {
+                    boolean overX = x >= 0 && x < width, overZ = z >= 0 && z < length;
+                    // The ring beside this layer; above and below the box, the whole face.
+                    if (inside ? !overX && !overZ : !overX || !overZ) continue;
+                    Pos p = origin.add(x, y, z);
+                    BlockState have = grid.state(p);
+                    if (have.getFluidState().isEmpty() || !have.canBeReplaced()) continue;
+                    found.add(new Work(p, plug, false));
+                    if (!mc.player.hasInfiniteMaterials() && !has(filler)) missing.merge(filler, 1, Integer::sum);
+                }
+            }
+        }
+    }
+
     private List<Work> scan(WorldGrid grid) {
         List<Work> found = new ArrayList<>();
         missing.clear();
+        if (clearing) seal(grid, found);
         for (int z = 0; z < length; z++) {
             for (int x = 0; x < width; x++) {
                 int i = (layer * length + z) * width + x;
@@ -355,7 +473,7 @@ final class Builder {
         return !matches(have, w.want()) && (have.canBeReplaced() || addsSecondSlab(have, w.want()));
     }
 
-    private static boolean matches(BlockState have, BlockState want) {
+    static boolean matches(BlockState have, BlockState want) {
         if (have.getBlock() != want.getBlock()) return false;
         for (Property<?> p : want.getProperties()) {
             if (PLACEMENT.contains(p.getName()) && !have.getValue(p).equals(want.getValue(p))) return false;

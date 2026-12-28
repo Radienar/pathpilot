@@ -40,6 +40,11 @@ public final class PathPilotClient implements ClientModInitializer {
                                     ? mc.getSingleplayerServer().getWorldData().getLevelName() : "?";
                     key[0] = place + " " + mc.level.dimension();
                     nav[0].home = homes.get(key[0]);
+                    nav[0].place = key[0];
+                    nav[0].preview = null;
+                    nav[0].supplyChests.clear();
+                    nav[0].supplyChests.addAll(BuildStore.chests(key[0]));
+                    nav[0].buildOrigin = nav[0].cornerA = nav[0].cornerB = null;
                 } else {
                     key[0] = null;
                 }

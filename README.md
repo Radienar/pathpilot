@@ -72,7 +72,7 @@ It puts on armour, holds a shield in the off hand and uses your best sword or ax
   Starting a job with no suitable pickaxe, it crafts one first if you carry the materials.
 - When a slot is needed and none is free, it drops junk, then building blocks beyond one stack
   (planks count as building blocks). It never drops other items. In AFK mode with a home set, it unloads instead.
-- It waits for the drop from each block it breaks and fetches it before starting anything else. A drop it
+- It waits for the drop from each targeted block it breaks and fetches it before starting anything else. A drop it
   can't reach is tried again twice, then left.
 - Drop junk throws away only: gravel, sand, flint, calcite, clay, mud, soul sand/soil, dripstone, smooth basalt,
   amethyst blocks, sculk, odd dirt types, moss, rotten flesh, poisonous potatoes, spider eyes and seeds.
@@ -97,17 +97,31 @@ A vein it gives up on is not picked again until you restart mining.
 - With nothing in range it looks for caves and ravines, then tunnels at the ore's common height
   (diamond and redstone -54, gold -16, lapis 0, ancient debris 15, iron 16, copper 48; coal and emerald
   higher where the land allows).
-- Dropped items of what you are mining are collected first.
+- Only drops of what you are mining are walked to. The game itself still collects anything you happen to
+  walk over. After a death in AFK mode it also goes back for your own things.
 - It avoids doubling back, routes round spots where it got stuck, and abandons a vein if it starts circling.
 - Routes keep clear of hostile mobs, and if it runs short of air it swims up.
 
 ## Building
-Open the menu and choose the Build tab. Put .litematic, .schem or vanilla structure .nbt files in
-`.minecraft/schematics`. The lowest corner goes at the coordinates shown; files are not rotated or mirrored.
-It builds bottom-up, using items from your inventory (creative mode supplies them).
-"Clear air inside" (off by default) also removes blocks where the schematic has air.
-To mine out an area, set corners A and B on the blocks you're looking at, then "Mine out A to B".
-Not handled: fluids, block entity contents, entities, legacy .schematic files, and containers are never broken.
+Open the menu and choose the Build tab. Put .litematic, .schem, .schematic or structure .nbt files in
+`.minecraft/schematics`.
+
+- Place it: type coordinates for the lowest corner or nudge them a block at a time; turn and mirror it.
+- **Preview** outlines it in the world first: blue to place, red wrong block, orange in the way (with
+  "Clear air inside"). The line at the bottom counts each; click it to refresh.
+- **Materials** lists what is still needed against what you carry, biggest shortage first.
+- **Start building** works layer by layer from the bottom. Progress shows above the hotbar.
+- **Resume last** picks the last build or area up again, also after restarting the game. Finished blocks are skipped.
+
+On the Area tab:
+
+- Set corners A and B, then **Mine out A to B**: it clears from the top down and plugs water and lava it
+  meets with cobblestone, dirt, netherrack or similar.
+- **Save A to B** writes the box to a new structure file you can build elsewhere.
+- **Add supply chest**: when a build runs short, it walks to your chests and takes what it needs, plus food
+  and a pickaxe if it has none. It only takes. Nothing is bought, and no server commands are used.
+
+Not handled: fluids in schematics, block entity contents, entities. Containers are never broken.
 
 ## Range
 The game only sends your client the chunks within render distance (32 at most). PathPilot searches all of those,

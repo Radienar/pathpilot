@@ -381,6 +381,22 @@ public class PathfinderTest {
         check("takes its own pillar down rather than being stuck on it", r.complete()
                 && r.path().stream().allMatch(p -> p.x() <= 3 && (p.y() == 0 || p.x() == 0 || p.y() < 4)));
 
+        Schematic plan = new Schematic(3, 1, 2);
+        plan.set(0, 0, 0, "a");
+        plan.set(2, 0, 0, "b");
+        plan.set(0, 0, 1, "c");
+        Schematic turned = plan.transformed(1, false);
+        check("turns a schematic a quarter clockwise", turned.width == 2 && turned.length == 3
+                && "a".equals(turned.get(1, 0, 0)) && "b".equals(turned.get(1, 0, 2)) && "c".equals(turned.get(0, 0, 0)));
+        check("mirrors a schematic east to west", "a".equals(plan.transformed(0, true).get(2, 0, 0))
+                && "c".equals(plan.transformed(0, true).get(2, 0, 1)));
+        Schematic back = plan.transformed(1, true).transformed(3, false).transformed(0, true);
+        boolean same = back.width == 3 && back.length == 2;
+        for (int x = 0; same && x < 3; x++) {
+            for (int z = 0; z < 2; z++) same &= java.util.Objects.equals(back.get(x, 0, z), plan.get(x, 0, z));
+        }
+        check("undoing a turn and mirror gives the original back", same);
+
         System.exit(failures == 0 ? 0 : 1);
     }
 }

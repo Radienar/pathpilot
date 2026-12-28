@@ -22,6 +22,12 @@ final class Loot {
             "dripstone_block", "pointed_dripstone", "smooth_basalt", "amethyst_block", "sculk",
             "rotten_flesh", "poisonous_potato", "spider_eye", "wheat_seeds");
 
+    /** What digging throws up along the way. Never fetched unless the player targeted it. */
+    private static final Set<String> DEBRIS = Set.of("cobblestone", "cobbled_deepslate", "stone", "deepslate",
+            "dirt", "grass_block", "andesite", "diorite", "granite", "tuff", "netherrack", "gravel", "flint",
+            "sand", "red_sand", "sandstone", "blackstone", "basalt", "end_stone", "calcite", "pointed_dripstone",
+            "dripstone_block", "clay_ball", "moss_block");
+
     private record Mined(Pos pos, int tick) {}
 
     private final Minecraft mc = Minecraft.getInstance();
@@ -42,7 +48,8 @@ final class Loot {
         now = 0;
     }
 
-    void tick() {
+    /** @param wanted the item names the player is mining for */
+    void tick(Set<String> wanted) {
         now++;
         mined.removeIf(m -> now - m.tick > 1200);
         for (Entity e : mc.level.entitiesForRendering()) {
@@ -52,7 +59,8 @@ final class Loot {
             if (mined.stream().anyMatch(m -> now - m.tick <= 20 && item.tickCount <= now - m.tick + 5
                     && Math.abs(p.x() - m.pos.x()) <= 2 && Math.abs(p.z() - m.pos.z()) <= 2
                     && p.y() - m.pos.y() >= -4 && p.y() - m.pos.y() <= 2)) {
-                ours.add(e.getId());
+                String name = Crafter.id(item.getItem());
+                if (wanted.contains(name) || !DEBRIS.contains(name)) ours.add(e.getId());
             }
         }
     }
@@ -97,30 +105,26 @@ final class Loot {
     }
 
     /**
-     * The next dropped item to fetch from where we recently mined, or null. What came out of the blocks
-     * being mined, and anything else the player is mining for, always comes before other drops.
+     * The next dropped item to fetch from where we recently mined, or null. Only what the player is
+     * mining for, and what was seen coming out of those blocks: nothing else is worth a step.
      */
-    Pos next(Pos feet, Set<String> wanted, boolean wantedOnly) {
+    Pos next(Pos feet, Set<String> wanted) {
         Pos best = null;
         int bestId = 0;
-        double bestScore = Double.MAX_VALUE;
+        double bestDistance = 24;
         for (Entity e : mc.level.entitiesForRendering()) {
             if (!(e instanceof ItemEntity item)) continue;
-            String name = Crafter.id(item.getItem());
-            boolean target = ours.contains(e.getId()) || wanted.contains(name);
-            if (!target && (wantedOnly || JUNK.contains(name))) continue;
+            if (!ours.contains(e.getId()) && !wanted.contains(Crafter.id(item.getItem()))) continue;
             if (retryAt.getOrDefault(e.getId(), 0) > now || !room(item.getItem())) continue;
             // Wait for it to land, so we aren't chasing something in mid-air.
             if (airborne(item)) continue;
             Pos p = at(item);
             if (!ours.contains(e.getId()) && mined.stream().noneMatch(m -> fellFrom(m.pos, p))) continue;
             double d = p.distance(feet);
-            if (d > (target ? 24 : 12)) continue;
-            double score = target ? d : d + 1000;
-            if (score < bestScore) {
+            if (d <= bestDistance) {
                 best = p;
                 bestId = e.getId();
-                bestScore = score;
+                bestDistance = d;
             }
         }
         if (best != null) {

@@ -398,6 +398,102 @@ public class InGameTest implements FabricClientGameTest {
                 return true;
             });
 
+            scenario("leaves drops it wasn't asked for", () -> {
+                give("iron_pickaxe 1");
+                set(8, 0, 0, "iron_ore");
+                drop("diamond", 8, 0, 4);
+                drop("apple", 6, 0, -4);
+                context.waitTicks(40);
+                start(nav -> nav.mine(Blocks.IRON_ORE));
+                boolean mined = until(mc -> has(mc, "raw_iron"), 600);
+                context.waitTicks(100);
+                return mined && context.computeOnClient(mc -> !has(mc, "diamond") && !has(mc, "apple"));
+            });
+
+            scenario("builds a saved schematic turned a quarter", () -> {
+                fill(10, 0, 10, 12, 0, 10, "cobblestone");
+                set(10, 0, 11, "oak_stairs[facing=east]");
+                give("cobblestone 16");
+                give("oak_stairs 4");
+                context.waitTicks(10);
+                String file = save(10, 0, 10, 12, 0, 11);
+                Pos at = new Pos(base.getX() - 8, base.getY(), base.getZ());
+                String problem = context.computeOnClient(mc ->
+                        PathPilotClient.active.build(new BuildStore.Job(file, at, null, 1, false, false)));
+                return problem == null && until(mc -> block(mc, -7, 0, 0).contains("cobblestone")
+                        && block(mc, -7, 0, 1).contains("cobblestone") && block(mc, -7, 0, 2).contains("cobblestone")
+                        && block(mc, -8, 0, 0).contains("oak_stairs") && block(mc, -8, 0, 0).contains("facing=south"), 900);
+            });
+
+            scenario("fetches materials from a supply chest", () -> {
+                fill(10, 0, 10, 12, 0, 12, "cobblestone");
+                context.waitTicks(10);
+                String file = save(10, 0, 10, 12, 0, 12);
+                set(-6, 0, 8, "chest{Items:[{Slot:0b,id:\"minecraft:cobblestone\",count:32}]}");
+                context.waitTicks(10);
+                Pos at = new Pos(base.getX() - 8, base.getY(), base.getZ());
+                Pos chest = new Pos(base.getX() - 6, base.getY(), base.getZ() + 8);
+                context.runOnClient(mc -> {
+                    PathPilotClient.active.supplyChests.add(chest);
+                    PathPilotClient.active.build(new BuildStore.Job(file, at, null, 0, false, false));
+                });
+                boolean built = until(mc -> {
+                    for (int x = -8; x <= -6; x++) {
+                        for (int z = 0; z <= 2; z++) {
+                            if (!block(mc, x, 0, z).contains("cobblestone")) return false;
+                        }
+                    }
+                    return true;
+                }, 1200);
+                return built && context.computeOnClient(mc -> {
+                    PathPilotClient.active.supplyChests.clear();
+                    return BuildStore.job(PathPilotClient.active.place) != null;
+                });
+            });
+
+            scenario("plugs water while mining out an area", () -> {
+                give("iron_pickaxe 1");
+                give("cobblestone 16");
+                fill(5, 0, -2, 10, 1, 2, "stone");
+                set(9, 1, 0, "water");
+                context.waitTicks(20);
+                Pos a = new Pos(base.getX() + 6, base.getY(), base.getZ() - 1);
+                Pos b = new Pos(base.getX() + 8, base.getY() + 1, base.getZ() + 1);
+                context.runOnClient(mc ->
+                        PathPilotClient.active.build(new BuildStore.Job(null, a, b, 0, false, true)));
+                boolean done = until(mc -> !PathPilotClient.active.running(), 2400);
+                return done && context.computeOnClient(mc -> {
+                    for (int x = 6; x <= 8; x++) {
+                        for (int y = 0; y <= 1; y++) {
+                            for (int z = -1; z <= 1; z++) {
+                                if (!gone(mc, x, y, z)) return false;
+                            }
+                        }
+                    }
+                    return !block(mc, 9, 1, 0).contains("water");
+                });
+            });
+
+            scenario("reads an old .schematic file", () -> context.computeOnClient(mc -> {
+                try {
+                    var root = new net.minecraft.nbt.CompoundTag();
+                    root.putShort("Width", (short) 3);
+                    root.putShort("Height", (short) 1);
+                    root.putShort("Length", (short) 1);
+                    root.putByteArray("Blocks", new byte[] {1, 35, 0});
+                    root.putByteArray("Data", new byte[] {0, 14, 0});
+                    java.nio.file.Files.createDirectories(SchematicLoader.folder());
+                    var file = SchematicLoader.folder().resolve("old.schematic");
+                    net.minecraft.nbt.NbtIo.writeCompressed(root, file);
+                    var s = SchematicLoader.load(file);
+                    System.out.println("INGAME legacy: " + s.get(0, 0, 0) + " " + s.get(1, 0, 0));
+                    return "minecraft:stone".equals(s.get(0, 0, 0)) && "minecraft:red_wool".equals(s.get(1, 0, 0))
+                            && s.get(2, 0, 0) == null;
+                } catch (java.io.IOException e) {
+                    return false;
+                }
+            }));
+
             scenario("walks a long way without stopping to think", () -> {
                 int before = context.computeOnClient(mc -> PathPilotClient.active.joins);
                 start(nav -> nav.goTo(new Pos(base.getX(), base.getY(), base.getZ() + 220)));
@@ -503,6 +599,27 @@ public class InGameTest implements FabricClientGameTest {
         if (sorted.isEmpty()) return "none";
         return String.format("mean %.1f p95 %.1f max %.1f", sorted.stream().mapToDouble(d -> d).average().orElse(0),
                 sorted.get(sorted.size() * 95 / 100), sorted.get(sorted.size() - 1));
+    }
+
+    private void drop(String item, int x, int y, int z) {
+        command("summon minecraft:item " + (base.getX() + x + 0.5) + " " + (base.getY() + y) + " "
+                + (base.getZ() + z + 0.5) + " {Item:{id:\"minecraft:" + item + "\",count:1}}");
+    }
+
+    private String save(int x1, int y1, int z1, int x2, int y2, int z2) {
+        return context.computeOnClient(mc -> {
+            try {
+                return SchematicLoader.save(new Pos(base.getX() + x1, base.getY() + y1, base.getZ() + z1),
+                        new Pos(base.getX() + x2, base.getY() + y2, base.getZ() + z2));
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+    }
+
+    private String block(Minecraft mc, int x, int y, int z) {
+        var state = mc.level.getBlockState(base.offset(x, y, z));
+        return state.toString();
     }
 
     private void reset() {

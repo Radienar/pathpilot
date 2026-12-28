@@ -61,7 +61,7 @@ final class Navigator {
     /** Anything farther than this is left until exploring brings us closer. */
     private static final int MAX_TARGET_DISTANCE = 64;
 
-    private static final Logger LOG = LoggerFactory.getLogger("pathpilot");
+    static final Logger LOG = LoggerFactory.getLogger("pathpilot");
     private final Minecraft mc = Minecraft.getInstance();
     boolean allowDigging = true;
     boolean showPath = true;
@@ -99,7 +99,12 @@ final class Navigator {
     /** Choices made on the Build tab, kept while the game runs. */
     Pos buildOrigin, cornerA, cornerB;
     int buildFile;
-    boolean clearAir;
+    boolean clearAir, mirror;
+    int turns;
+    /** Which server or world this is, for what is remembered between sessions. */
+    String place = "?";
+    final List<Pos> supplyChests = new ArrayList<>();
+    Preview preview;
 
     private Task task = Task.IDLE;
     private Goal goal;
@@ -360,11 +365,33 @@ final class Navigator {
         survival.avoid(found);
     }
 
-    void build(dev.pathpilot.core.Schematic schematic, Pos origin, boolean clear, boolean clearingOnly) {
+    /** Starts, or picks up again, a build or an area to mine out. Returns why not, or null. */
+    String build(BuildStore.Job job) {
+        dev.pathpilot.core.Schematic schematic;
+        Pos at = job.origin();
+        try {
+            if (job.file() == null) {
+                Pos a = job.origin(), b = job.corner();
+                at = new Pos(Math.min(a.x(), b.x()), Math.min(a.y(), b.y()), Math.min(a.z(), b.z()));
+                schematic = new dev.pathpilot.core.Schematic(Math.abs(a.x() - b.x()) + 1,
+                        Math.abs(a.y() - b.y()) + 1, Math.abs(a.z() - b.z()) + 1);
+            } else {
+                schematic = SchematicLoader.load(SchematicLoader.folder().resolve(job.file()))
+                        .transformed(job.turns(), job.mirror());
+            }
+        } catch (Exception e) {
+            // A bad file must never take the game down.
+            return "Can't load: " + e.getMessage();
+        }
         reset();
-        String warning = builder.start(schematic, origin, clear, clearingOnly);
+        preview = null;
+        boolean area = job.file() == null;
+        String warning = builder.start(schematic, at, area || job.clearAir(), area,
+                area ? 0 : job.turns(), !area && job.mirror());
         task = Task.BUILD;
+        BuildStore.saveJob(place, job);
         if (warning != null) say(warning);
+        return null;
     }
 
     /** Used by the builder to steer the shared route following. */
@@ -407,6 +434,7 @@ final class Navigator {
 
     private void reset() {
         release();
+        builder.cancel();
         task = Task.IDLE;
         goal = null;
         followed = null;
@@ -472,6 +500,11 @@ final class Navigator {
 
     void tick() {
         try {
+            if (preview != null && mc.player != null && mc.level != null) {
+                try (var scope = mc.collectPerTickGizmos()) {
+                    preview.tick();
+                }
+            }
             run();
         } catch (RuntimeException e) {
             LOG.error("PathPilot tick failed", e);
@@ -503,13 +536,13 @@ final class Navigator {
             }
             return;
         }
-        if (mc.screen != null && !crafter.busy() && !chores.usingScreen()) {
+        if (mc.screen != null && !crafter.busy() && !chores.usingScreen() && !builder.usingScreen()) {
             release();
             return;
         }
         ticks++;
         release();
-        loot.tick();
+        loot.tick(task == Task.MINE ? Ores.drops(family(mineBlock)) : Set.of());
         blockages.values().removeIf(until -> until < ticks);
         // Keep stroking for a few ticks after the head breaks the surface, to avoid twitching.
         if (player.isUnderWater()) surfacing = 5;
@@ -547,6 +580,7 @@ final class Navigator {
         if (survival.tick(grid, feet)) {
             crafter.cancel(); // can't move with a crafting screen open
             if (chores.usingScreen()) player.closeContainer();
+            builder.cancel();
             if (!defending) say("In danger: dealing with it, then carrying on.");
             defending = true;
             return;
@@ -560,7 +594,7 @@ final class Navigator {
             breakLoop(feet);
         }
         if (task != Task.BUILD && ticks % 40 == 1) scanHazards();
-        if (!crafter.busy()) kit.equip();
+        if (!crafter.busy() && !builder.usingScreen()) kit.equip();
         if (craftTick(grid, feet)) return;
         if (task == Task.MINE && chores.job() == Chores.Job.NONE) {
             if (ownTable != null) {
@@ -570,7 +604,7 @@ final class Navigator {
                 return;
             }
         }
-        if (autoEat && eat(player)) return;
+        if (autoEat && !builder.usingScreen() && eat(player)) return;
         if (task == Task.MINE && kit.light(grid, feet)) return;
         if (dropJunk && task != Task.BUILD && !chores.usingScreen() && junkTick(player)) return;
 
@@ -584,7 +618,10 @@ final class Navigator {
                 return;
             }
         }
-        if (task == Task.BUILD && builder.tick(grid, feet)) return;
+        if (task == Task.BUILD) {
+            if (ticks % 40 == 0) player.displayClientMessage(Component.literal(builder.status()), true);
+            if (builder.tick(grid, feet)) return;
+        }
 
         if (task == Task.FOLLOW) {
             if (followed.isRemoved()) {
@@ -1093,8 +1130,8 @@ final class Navigator {
             bestGoalEstimate = Double.MAX_VALUE;
             return true;
         }
-        // What we are mining for is picked up straight away; other drops between targets.
-        Pos drop = loot.next(feet, Ores.drops(family(mineBlock)), mineTarget != null);
+        // Only what we are mining for is ever fetched.
+        Pos drop = loot.next(feet, Ores.drops(family(mineBlock)));
         if (drop != null && dangerous(drop)) {
             loot.giveUp();
             drop = null;

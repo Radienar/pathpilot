@@ -24,7 +24,8 @@ public final class Ores {
             Map.entry("redstone_ore", "redstone"), Map.entry("diamond_ore", "diamond"),
             Map.entry("emerald_ore", "emerald"), Map.entry("nether_gold_ore", "gold_nugget"),
             Map.entry("nether_quartz_ore", "quartz"), Map.entry("stone", "cobblestone"),
-            Map.entry("deepslate", "cobbled_deepslate"), Map.entry("glowstone", "glowstone_dust"));
+            Map.entry("deepslate", "cobbled_deepslate"), Map.entry("glowstone", "glowstone_dust"),
+            Map.entry("gravel", "flint"), Map.entry("clay", "clay_ball"));
 
     /** "minecraft:deepslate_iron_ore" becomes "iron_ore". */
     private static String plain(String block) {

@@ -1,20 +1,29 @@
 package dev.pathpilot.client;
 
+import dev.pathpilot.core.Pos;
 import dev.pathpilot.core.Schematic;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.NbtUtils;
+import net.minecraft.util.datafix.fixes.BlockStateData;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 
-/** Reads .litematic, Sponge .schem and vanilla structure .nbt files. */
+/** Reads .litematic, Sponge .schem, old .schematic and vanilla structure .nbt files. */
 final class SchematicLoader {
     static Path folder() {
         return Minecraft.getInstance().gameDirectory.toPath().resolve("schematics");
@@ -24,7 +33,7 @@ final class SchematicLoader {
         try {
             Files.createDirectories(folder());
             try (Stream<Path> all = Files.list(folder())) {
-                return all.filter(p -> p.toString().toLowerCase(Locale.ROOT).matches(".*\\.(litematic|schem|nbt)"))
+                return all.filter(p -> p.toString().toLowerCase(Locale.ROOT).matches(".*\\.(litematic|schem|schematic|nbt)"))
                         .sorted().toList();
             }
         } catch (IOException e) {
@@ -37,7 +46,89 @@ final class SchematicLoader {
         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
         if (name.endsWith(".litematic")) return litematic(root);
         if (name.endsWith(".nbt")) return structure(root);
+        if (name.endsWith(".schematic")) return legacy(root);
         return sponge(root);
+    }
+
+    /** Names that have changed since the numbered-block format was upgraded to names. */
+    private static final Map<String, String> RENAMED = Map.of("minecraft:grass", "minecraft:short_grass",
+            "minecraft:grass_path", "minecraft:dirt_path", "minecraft:sign", "minecraft:oak_sign",
+            "minecraft:wall_sign", "minecraft:oak_wall_sign", "minecraft:chain", "minecraft:iron_chain");
+
+    /** The pre-1.13 MCEdit format: a number and a variant per block, translated by the game's own table. */
+    private static Schematic legacy(CompoundTag root) {
+        Schematic s = new Schematic(root.getShortOr("Width", (short) 0) & 0xFFFF,
+                root.getShortOr("Height", (short) 0) & 0xFFFF, root.getShortOr("Length", (short) 0) & 0xFFFF);
+        byte[] blocks = root.getByteArray("Blocks").orElseThrow(() -> new IllegalArgumentException("No block data"));
+        byte[] data = root.getByteArray("Data").orElseThrow(() -> new IllegalArgumentException("No block data"));
+        byte[] high = root.getByteArray("AddBlocks").orElse(new byte[0]);
+        if (blocks.length < s.volume() || data.length < s.volume()) {
+            throw new IllegalArgumentException("Damaged block data");
+        }
+        Map<Integer, String> names = new HashMap<>();
+        for (int i = 0; i < s.volume(); i++) {
+            int id = blocks[i] & 255;
+            if (i / 2 < high.length) id |= (i % 2 == 0 ? high[i / 2] & 15 : (high[i / 2] >> 4) & 15) << 8;
+            int key = id << 4 | data[i] & 15;
+            String state = names.computeIfAbsent(key, SchematicLoader::numbered);
+            s.set(i % s.width, i / (s.width * s.length), (i / s.width) % s.length, state);
+        }
+        return s;
+    }
+
+    private static String numbered(int key) {
+        if (key >> 4 == 0) return "minecraft:air";
+        if (key >= 4096) return Schematic.IGNORE;
+        Object tag = BlockStateData.getTag(key).convert(NbtOps.INSTANCE).getValue();
+        if (!(tag instanceof CompoundTag entry)) return Schematic.IGNORE;
+        String name = entry.getStringOr("Name", "minecraft:air");
+        String renamed = RENAMED.get(name);
+        String text = state(entry);
+        return renamed == null ? text : renamed + text.substring(name.length());
+    }
+
+    /** Copies the box between two corners into a new structure file and returns its name. */
+    static String save(Pos a, Pos b) throws IOException {
+        var level = Minecraft.getInstance().level;
+        BlockPos low = new BlockPos(Math.min(a.x(), b.x()), Math.min(a.y(), b.y()), Math.min(a.z(), b.z()));
+        int w = Math.abs(a.x() - b.x()) + 1, h = Math.abs(a.y() - b.y()) + 1, l = Math.abs(a.z() - b.z()) + 1;
+        if ((long) w * h * l > 200_000) throw new IOException("the area is too large");
+        ListTag palette = new ListTag(), blocks = new ListTag();
+        Map<BlockState, Integer> ids = new HashMap<>();
+        for (int y = 0; y < h; y++) {
+            for (int z = 0; z < l; z++) {
+                for (int x = 0; x < w; x++) {
+                    BlockPos at = low.offset(x, y, z);
+                    if (!level.getChunkSource().hasChunk(at.getX() >> 4, at.getZ() >> 4)) {
+                        throw new IOException("part of the area isn't loaded");
+                    }
+                    int id = ids.computeIfAbsent(level.getBlockState(at), state -> {
+                        palette.add(NbtUtils.writeBlockState(state));
+                        return palette.size() - 1;
+                    });
+                    CompoundTag block = new CompoundTag();
+                    block.put("pos", ints(x, y, z));
+                    block.putInt("state", id);
+                    blocks.add(block);
+                }
+            }
+        }
+        CompoundTag root = new CompoundTag();
+        root.put("size", ints(w, h, l));
+        root.put("palette", palette);
+        root.put("blocks", blocks);
+        NbtUtils.addCurrentDataVersion(root);
+        Files.createDirectories(folder());
+        int n = 1;
+        while (Files.exists(folder().resolve("saved-" + n + ".nbt"))) n++;
+        NbtIo.writeCompressed(root, folder().resolve("saved-" + n + ".nbt"));
+        return "saved-" + n + ".nbt";
+    }
+
+    private static ListTag ints(int... values) {
+        ListTag list = new ListTag();
+        for (int value : values) list.add(IntTag.valueOf(value));
+        return list;
     }
 
     private static String state(CompoundTag entry) {
