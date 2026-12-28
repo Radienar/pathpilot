@@ -466,7 +466,7 @@ public class InGameTest implements FabricClientGameTest {
                     for (int x = 6; x <= 8; x++) {
                         for (int y = 0; y <= 1; y++) {
                             for (int z = -1; z <= 1; z++) {
-                                if (!gone(mc, x, y, z)) return false;
+                                if (!mc.level.getBlockState(base.offset(x, y, z)).isAir()) return false;
                             }
                         }
                     }
