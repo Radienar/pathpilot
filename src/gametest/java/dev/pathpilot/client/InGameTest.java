@@ -494,6 +494,42 @@ public class InGameTest implements FabricClientGameTest {
                 }
             }));
 
+            scenario("previews a build and counts its materials", () -> {
+                fill(10, 0, 10, 12, 0, 10, "cobblestone");
+                context.waitTicks(10);
+                String file = save(10, 0, 10, 12, 0, 10);
+                Pos at = new Pos(base.getX() - 8, base.getY(), base.getZ());
+                context.runOnClient(mc -> {
+                    try {
+                        PathPilotClient.active.preview = new Preview(
+                                SchematicLoader.load(SchematicLoader.folder().resolve(file)), at, false, 0, false);
+                    } catch (java.io.IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                });
+                boolean seen = until(mc -> PathPilotClient.active.preview.summary()
+                        .equals("3 to place, 0 wrong, 0 extra"), 100);
+                boolean counted = context.computeOnClient(mc -> {
+                    try {
+                        var lines = MaterialsScreen.count(
+                                SchematicLoader.load(SchematicLoader.folder().resolve(file)), at, 0, false);
+                        return lines.size() == 1 && lines.get(0).need() == 3 && lines.get(0).have() == 0;
+                    } catch (java.io.IOException e) {
+                        return false;
+                    }
+                });
+                // Both new tabs must open and draw.
+                context.setScreen(() -> new BuildScreen(PathPilotClient.active, null));
+                context.waitTicks(5);
+                context.takeScreenshot("build-tab");
+                context.setScreen(() -> new AreaScreen(PathPilotClient.active, null));
+                context.waitTicks(5);
+                context.takeScreenshot("area-tab");
+                context.setScreen(() -> null);
+                context.runOnClient(mc -> PathPilotClient.active.preview = null);
+                return seen && counted;
+            });
+
             scenario("walks a long way without stopping to think", () -> {
                 int before = context.computeOnClient(mc -> PathPilotClient.active.joins);
                 start(nav -> nav.goTo(new Pos(base.getX(), base.getY(), base.getZ() + 220)));
